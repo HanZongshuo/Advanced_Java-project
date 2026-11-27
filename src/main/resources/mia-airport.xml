@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<airport xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="airport.xsd"
+         id="MIA" name="Meridian International Airport" terminalCount="4">
+    <zone id="A" lanes="20" spotsPerLane="50"/>
+    <zone id="B" lanes="20" spotsPerLane="50"/>
+    <zone id="C" lanes="20" spotsPerLane="50"/>
+    <zone id="D" lanes="20" spotsPerLane="50"/>
+    <zone id="E" lanes="20" spotsPerLane="50"/>
+    <zone id="F" lanes="20" spotsPerLane="50"/>
+    <zone id="G" lanes="20" spotsPerLane="50"/>
+    <zone id="H" lanes="20" spotsPerLane="50"/>
+    <zone id="I" lanes="20" spotsPerLane="50"/>
+    <zone id="J" lanes="20" spotsPerLane="50"/>
+</airport>

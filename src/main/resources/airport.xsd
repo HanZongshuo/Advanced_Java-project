@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <xs:simpleType name="identifier">
+        <xs:restriction base="xs:string">
+            <xs:maxLength value="170"/>
+            <xs:pattern value="[A-Za-z0-9][A-Za-z0-9_-]*"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="airportName">
+        <xs:restriction base="xs:token">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="255"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="count">
+        <xs:restriction base="xs:int">
+            <xs:minInclusive value="1"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="multiple">
+        <xs:restriction base="xs:int">
+            <xs:minInclusive value="2"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:element name="airport">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="zone" maxOccurs="unbounded">
+                    <xs:complexType>
+                        <xs:attribute name="id" type="identifier" use="required"/>
+                        <xs:attribute name="lanes" type="multiple" use="required"/>
+                        <xs:attribute name="spotsPerLane" type="multiple" use="required"/>
+                    </xs:complexType>
+                </xs:element>
+            </xs:sequence>
+            <xs:attribute name="id" type="identifier" use="required"/>
+            <xs:attribute name="name" type="airportName" use="required"/>
+            <xs:attribute name="terminalCount" type="count" use="required"/>
+        </xs:complexType>
+        <xs:unique name="uniqueZoneId">
+            <xs:selector xpath="zone"/>
+            <xs:field xpath="@id"/>
+        </xs:unique>
+    </xs:element>
+</xs:schema>
