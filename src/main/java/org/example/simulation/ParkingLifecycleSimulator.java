@@ -2,10 +2,17 @@ package org.example.simulation;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import org.example.billing.BillingService;
 import org.example.model.ParkingSpot.SpotStatus;
 
 /** Applies the virtual sensor and exit events after a space has been reserved. */
 final class ParkingLifecycleSimulator {
+    private final BillingService billing;
+
+    ParkingLifecycleSimulator(BillingService billing) {
+        this.billing = billing;
+    }
+
     void process(Connection connection, SimulationRunner.Run run, SimulationRunner.Event event) throws SQLException {
         Session session = readSession(connection, run.id(), event.reference());
         long at = event.at();
@@ -26,6 +33,7 @@ final class ParkingLifecycleSimulator {
                         WHERE session_id = ? AND state = 'PARKED' AND parked_at IS NOT NULL
                         """, at, at, session.id());
                 requireSpotTransition(connection, session.spotId(), SpotStatus.OCCUPIED, SpotStatus.AVAILABLE);
+                billing.issue(connection, session.id(), at);
                 SimulationRunner.enqueue(connection, run.id(), at + 120,
                         SimulationRunner.EventType.EXIT, event.reference());
             }

@@ -142,3 +142,13 @@
 .flow-en-route, .flow-exited { -fx-padding: 3 6; -fx-background-radius: 5; -fx-font-weight: bold; }
 .flow-en-route { -fx-background-color: #d4f1ec; -fx-text-fill: #115f56; }
 .flow-exited { -fx-background-color: #e0e8f3; -fx-text-fill: #324967; }
+
+.billing-metric { -fx-font-size: 23px; -fx-font-weight: bold; -fx-text-fill: #2458dc; }
+.billing-amount { -fx-font-size: 29px; -fx-font-weight: bold; -fx-text-fill: #166c48; }
+.billing-detail-title { -fx-font-size: 16px; -fx-font-weight: bold; }
+#billing-table { -fx-background-color: white; -fx-border-color: #dce5ef; -fx-border-radius: 8; }
+#billing-table .column-header, #billing-table .filler { -fx-background-color: #edf2f9; -fx-size: 38px; }
+#billing-table .table-row-cell { -fx-cell-size: 58px; -fx-background-color: white; }
+#billing-table .table-row-cell:odd { -fx-background-color: #f8fafc; }
+#billing-table .table-row-cell:selected { -fx-background-color: #deebff; }
+#billing-table .table-cell { -fx-alignment: center-left; -fx-padding: 8; -fx-text-fill: #17253c; -fx-border-color: transparent; }

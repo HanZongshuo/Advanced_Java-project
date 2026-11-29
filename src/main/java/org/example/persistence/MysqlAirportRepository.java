@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import org.example.billing.BillingRepository;
+import org.example.billing.BillingView;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingLane;
 import org.example.model.ParkingSpot;
@@ -85,6 +87,17 @@ public final class MysqlAirportRepository {
             SimulationView view = SimulationView.read(connection, airportId, replayAt);
             connection.commit();
             return view;
+        }
+    }
+
+    public BillingView readBillingView(String airportId, Long virtualAt, BillingView.Filter filter) throws SQLException {
+        try (Connection connection = openConnection()) {
+            connection.setReadOnly(true);
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            connection.setAutoCommit(false);
+            BillingView result = new BillingRepository().readView(connection, airportId, virtualAt, filter);
+            connection.commit();
+            return result;
         }
     }
 

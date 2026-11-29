@@ -10,6 +10,9 @@ import java.sql.Types;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import org.example.billing.BillingSchema;
+import org.example.billing.BillingService;
+import org.example.billing.TariffPolicy;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.User.UserType;
@@ -29,6 +32,8 @@ public final class SimulationRunner {
 
     public Playback open(Connection connection, AirportConfiguration airport) throws IOException, SQLException {
         createSchema(connection);
+        BillingSchema.initialize(connection);
+        BillingService billing = new BillingService(TariffPolicy.loadDefault());
         lockLayout(connection, airport.airportId());
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         connection.setAutoCommit(false);
@@ -36,7 +41,7 @@ public final class SimulationRunner {
             Run run = initialize(connection, airport.airportId());
             saveBaseline(connection, run.id());
             connection.commit();
-            return new Playback(connection, airport, run);
+            return new Playback(connection, airport, run, billing);
         } catch (SQLException | RuntimeException error) {
             rollback(connection, error);
             throw error;
@@ -48,15 +53,16 @@ public final class SimulationRunner {
         private final Run run;
         private final ArrivalSimulator arrivals;
         private final SpotAllocator allocator;
-        private final ParkingLifecycleSimulator lifecycle = new ParkingLifecycleSimulator();
+        private final ParkingLifecycleSimulator lifecycle;
         private long clock;
 
-        private Playback(Connection connection, AirportConfiguration airport, Run run) throws SQLException {
+        private Playback(Connection connection, AirportConfiguration airport, Run run, BillingService billing) throws SQLException {
             this.connection = connection;
             this.run = run;
             clock = run.virtualAt();
             arrivals = new ArrivalSimulator(connection, run.id());
             allocator = new SpotAllocator(airport);
+            lifecycle = new ParkingLifecycleSimulator(billing);
         }
 
         public void step() throws SQLException {

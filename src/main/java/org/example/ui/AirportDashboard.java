@@ -48,6 +48,7 @@ import org.example.model.Vehicle.VehicleType;
 import org.example.persistence.MysqlAirportRepository;
 import org.example.persistence.SimulationView;
 import org.example.simulation.SimulationRunner;
+import org.example.billing.BillingView;
 
 public final class AirportDashboard {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("MMM dd  ·  HH:mm:ss 'UTC'", Locale.ENGLISH)
@@ -72,6 +73,8 @@ public final class AirportDashboard {
     private final ToggleButton overviewTab = new ToggleButton("Overview");
     private final ToggleButton zoneTab = new ToggleButton("Zone detail");
     private final ToggleButton replayTab = new ToggleButton("Replay");
+    private final ToggleButton billingTab = new ToggleButton("Bills");
+    private final BillingPanel billingPanel = new BillingPanel(() -> request(Request.REFRESH));
     private final Label overall = new Label();
     private final Label overviewCounts = new Label();
     private final Label departingNow = new Label();
@@ -196,15 +199,17 @@ public final class AirportDashboard {
         overviewTab.setId("overview-tab");
         zoneTab.setId("zone-tab");
         replayTab.setId("replay-tab");
+        billingTab.setId("billing-tab");
         var toggles = new ToggleGroup();
-        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab)) {
+        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, billingTab)) {
             tab.setToggleGroup(toggles);
             tab.getStyleClass().add("nav-tab");
         }
         overviewTab.setOnAction(event -> showScreen(Screen.OVERVIEW));
         zoneTab.setOnAction(event -> openZone(selectedZone));
         replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
-        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab);
+        billingTab.setOnAction(event -> showScreen(Screen.BILLS));
+        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, billingTab);
         return bar;
     }
 
@@ -358,8 +363,9 @@ public final class AirportDashboard {
             case OVERVIEW -> { overviewTab.setSelected(true); page.setCenter(overview); }
             case ZONE -> { zoneTab.setSelected(true); page.setCenter(zone); }
             case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
+            case BILLS -> { billingTab.setSelected(true); page.setCenter(billingPanel); }
         }
-        if (modeChange) {
+        if (modeChange || next == Screen.BILLS) {
             request(Request.REFRESH);
         }
         render();
@@ -449,9 +455,11 @@ public final class AirportDashboard {
         boolean live = screen != Screen.REPLAY;
         Long target = live ? null : replayAt == null ? view.liveAt() : replayAt;
         boolean keepPlayback = live && playing;
+        BillingView.Filter billingFilter = screen == Screen.BILLS ? billingPanel.filter() : null;
         busy = true;
         worker.execute(() -> {
             SimulationView nextView = null;
+            BillingView nextBilling = null;
             String failure = null;
             try {
                 if (live && (operation.seconds() > 0 || operation.step())) {
@@ -468,13 +476,22 @@ public final class AirportDashboard {
                     closePlayback();
                 }
                 nextView = repository.readSimulationView(airport.airportId(), target);
+                if (billingFilter != null) {
+                    nextBilling = repository.readBillingView(airport.airportId(), nextView.liveAt(), billingFilter);
+                }
             } catch (Exception error) {
                 failure = error.getMessage() == null ? error.toString() : error.getMessage();
                 closePlayback();
             }
             SimulationView completed = nextView;
             String message = failure;
-            Platform.runLater(() -> completed(live, target, completed, message));
+            BillingView billingResult = nextBilling;
+            Platform.runLater(() -> {
+                completed(live, target, completed, message);
+                if (!closed && message == null && screen == Screen.BILLS && billingResult != null) {
+                    billingPanel.update(billingResult);
+                }
+            });
         });
     }
 
@@ -519,7 +536,7 @@ public final class AirportDashboard {
             renderOverview(zones);
         } else if (screen == Screen.ZONE) {
             renderZone();
-        } else {
+        } else if (screen == Screen.REPLAY) {
             replayMap.update(zones, selectedZone, view);
             renderReplay();
         }
@@ -873,7 +890,7 @@ public final class AirportDashboard {
             return assignment.plate() + "   ·   " + spotId + "   ·   " + statusText(assignment.status());
         }
     }
-    private enum Screen { OVERVIEW, ZONE, REPLAY }
+    private enum Screen { OVERVIEW, ZONE, REPLAY, BILLS }
     private enum Category {
         STANDARD("Standard cars"), MOTORCYCLE("Motorcycles"), AIRPORT("Airport staff"),
         AIRLINE("Airline staff"), COMMERCIAL("Commercial"), LONG_TERM("Long-term");
