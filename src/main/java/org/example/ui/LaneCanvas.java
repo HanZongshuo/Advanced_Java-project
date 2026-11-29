@@ -116,7 +116,7 @@ final class LaneCanvas extends Canvas {
         int pressure = 0;
         for (String spotId : lane.spotIds()) {
             SpotStatus status = statuses.get(spotId);
-            pressure += status == SpotStatus.PENDING ? 2 : status == SpotStatus.OCCUPIED ? 1 : 0;
+            pressure += status == SpotStatus.PENDING ? 2 : status == SpotStatus.OCCUPIED || status == SpotStatus.UNAUTHORIZED || status == SpotStatus.OVERTIME ? 1 : 0;
         }
         double ratio = pressure / (2.0 * lane.spotIds().size());
         String traffic = ratio >= 0.70 ? "High traffic" : ratio >= 0.40 ? "Moderate traffic" : "Low traffic";
@@ -139,7 +139,10 @@ final class LaneCanvas extends Canvas {
         Color fill = switch (status) {
             case AVAILABLE -> Color.web("#edf0f4");
             case PENDING -> pulse ? Color.web("#b6f2bf") : Color.web("#e6f8e8");
+            case BOOKED -> Color.web("#d9e5ff");
             case OCCUPIED -> GREEN;
+            case UNAUTHORIZED -> Color.web("#d8464c");
+            case OVERTIME -> Color.web("#e89722");
             case UNAVAILABLE -> Color.web("#181d25");
         };
         graphics.setFill(fill);
@@ -158,12 +161,13 @@ final class LaneCanvas extends Canvas {
             graphics.strokeRoundRect(x - 1, y - 1, width + 2, height + 2, 9, 9);
         }
         graphics.setLineWidth(1);
-        boolean dark = status == SpotStatus.OCCUPIED || status == SpotStatus.UNAVAILABLE;
+        boolean hasVehicle = status == SpotStatus.OCCUPIED || status == SpotStatus.UNAUTHORIZED || status == SpotStatus.OVERTIME;
+        boolean dark = status == SpotStatus.OCCUPIED || status == SpotStatus.UNAUTHORIZED || status == SpotStatus.UNAVAILABLE;
         graphics.setFill(dark ? Color.WHITE : INK);
         graphics.setFont(Font.font("System", FontWeight.BOLD, 8.5));
         graphics.fillText(spot, x + 4, y + 13, width - 8);
         double center = x + width / 2;
-        if (status == SpotStatus.OCCUPIED) {
+        if (hasVehicle) {
             graphics.fillRoundRect(center - 7, y + 19, 14, 21, 5, 5);
             graphics.setFill(GREEN);
             graphics.fillRoundRect(center - 4, y + 23, 8, 5, 2, 2);

@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import org.example.billing.BillingRepository;
+import org.example.billing.BillingView;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingLane;
 import org.example.model.ParkingSpot;
@@ -24,6 +26,7 @@ import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.ParkingZone;
 import org.example.model.Terminal;
 import org.example.model.Vehicle;
+import org.example.simulation.GateForecast;
 import org.example.simulation.SimulationRunner;
 
 /** Stores one airport layout and its mutable parking state in a MySQL database. */
@@ -85,6 +88,29 @@ public final class MysqlAirportRepository {
             SimulationView view = SimulationView.read(connection, airportId, replayAt);
             connection.commit();
             return view;
+        }
+    }
+
+    public GateForecast.Snapshot readGateView(GateForecast forecast, int minutes)
+            throws SQLException {
+        try (Connection connection = openConnection()) {
+            connection.setReadOnly(true);
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            connection.setAutoCommit(false);
+            var view = forecast.read(connection, minutes);
+            connection.commit();
+            return view;
+        }
+    }
+
+    public BillingView readBillingView(String airportId, Long virtualAt, BillingView.Filter filter) throws SQLException {
+        try (Connection connection = openConnection()) {
+            connection.setReadOnly(true);
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            connection.setAutoCommit(false);
+            BillingView result = new BillingRepository().readView(connection, airportId, virtualAt, filter);
+            connection.commit();
+            return result;
         }
     }
 

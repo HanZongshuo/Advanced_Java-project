@@ -1,16 +1,20 @@
 package org.example.persistence;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.example.model.ParkingSpot.SpotStatus;
+import org.example.model.ParkingViolation;
 
 /** A consistent live or historical projection of committed simulator data. */
 public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pendingEvents,
-        Map<String, SpotStatus> states, Map<String, Assignment> assignments, List<Edge> events, ExitFlow exitFlow) {
+        Map<String, SpotStatus> states, Map<String, Assignment> assignments, List<Edge> events, ExitFlow exitFlow,
+        RejectionFlow rejectionFlow, Map<String, Booking> bookings, SecurityView security) {
 
     static SimulationView read(Connection connection, String airportId, Long replayAt) throws SQLException {
         var states = new HashMap<String, SpotStatus>();
@@ -24,7 +28,7 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         Run run = findRun(connection, airportId);
         if (run == null) {
             return new SimulationView(null, null, null, false, Map.copyOf(states), Map.of(), List.of(),
-                    ExitFlow.EMPTY);
+                    ExitFlow.EMPTY, RejectionFlow.EMPTY, Map.of(), SecurityView.EMPTY);
         }
         long shown = replayAt == null ? run.liveAt() : Math.clamp(replayAt, run.startAt(), run.liveAt());
         if (replayAt != null) {
@@ -34,23 +38,33 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         if (replayAt != null) {
             assignments.forEach((spot, assignment) -> states.put(spot, assignment.status()));
         }
+        var bookings = readBookings(connection, run.id(), shown);
+        bookings.forEach((spot, booking) -> states.replace(spot, SpotStatus.AVAILABLE, SpotStatus.BOOKED));
+        var security = readSecurity(connection, run.id(), shown);
+        security.activeSpots().forEach((spot, violation) -> states.put(spot,
+                violation.type() == ParkingViolation.UNAUTHORIZED_PARKING ? SpotStatus.UNAUTHORIZED : SpotStatus.OVERTIME));
         return new SimulationView(run.startAt(), run.liveAt(), shown, run.pending(), Map.copyOf(states),
-                Map.copyOf(assignments), readEvents(connection, run.id(), shown), readExitFlow(connection, run.id(), shown));
+                Map.copyOf(assignments), readEvents(connection, run.id(), shown), readExitFlow(connection, run.id(), shown),
+                readSpaceRejections(connection, run.id(), shown), bookings, security);
     }
 
     private static Run findRun(Connection connection, String airportId) throws SQLException {
         if (!hasTable(connection, "sim_run")) {
             return null;
         }
+        String pendingChecks = hasTable(connection, "sim_compliance_event") ? """
+                OR EXISTS(SELECT 1 FROM parking_simulation.sim_compliance_event c
+                          WHERE c.run_id = r.run_id AND NOT c.processed)
+                """ : "";
         try (var query = connection.prepareStatement("""
                 SELECT r.run_id, r.virtual_at,
                        (SELECT MIN(e.executes_at) FROM parking_simulation.sim_event e
                         WHERE e.run_id = r.run_id) AS start_at,
                        EXISTS(SELECT 1 FROM parking_simulation.sim_event e
-                              WHERE e.run_id = r.run_id AND NOT e.processed) AS pending
+                              WHERE e.run_id = r.run_id AND NOT e.processed) %s AS pending
                 FROM parking_simulation.sim_run r
                 WHERE r.layout_database = DATABASE() AND r.airport_id = ?
-                """)) {
+                """.formatted(pendingChecks))) {
             query.setString(1, airportId);
             try (var rows = query.executeQuery()) {
                 return rows.next() ? new Run(rows.getLong(1), rows.getLong(2), rows.getLong(3),
@@ -190,6 +204,100 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         return new ExitFlow(List.copyOf(enRoute), List.copyOf(recent), total);
     }
 
+    private static RejectionFlow readSpaceRejections(Connection connection, long runId, long time)
+            throws SQLException {
+        var recent = new ArrayList<RejectedArrival>();
+        int total = 0;
+        try (var query = connection.prepareStatement("""
+                SELECT plate, vehicle_type, arrived_at, COUNT(*) OVER () AS rejected_count
+                FROM parking_simulation.sim_session
+                WHERE run_id = ? AND arrived_at <= ? AND rejection_reason = 'NO_ELIGIBLE_SPACE'
+                ORDER BY arrived_at DESC, session_id DESC LIMIT 6
+                """)) {
+            query.setLong(1, runId);
+            query.setLong(2, time);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    total = rows.getInt("rejected_count");
+                    recent.add(new RejectedArrival(rows.getString("plate"), rows.getString("vehicle_type"),
+                            rows.getLong("arrived_at")));
+                }
+            }
+        }
+        return new RejectionFlow(List.copyOf(recent), total);
+    }
+
+    private static Map<String, Booking> readBookings(Connection connection, long runId, long time)
+            throws SQLException {
+        if (!hasTable(connection, "sim_reservation")) {
+            return Map.of();
+        }
+        var bookings = new HashMap<String, Booking>();
+        try (var query = connection.prepareStatement("""
+                SELECT b.spot_id, b.plate, d.user_id, b.arrival_at
+                FROM parking_simulation.sim_reservation b
+                JOIN parking_simulation.sim_driver d ON d.run_id = b.run_id AND d.license_plate = b.plate
+                WHERE b.run_id = ? AND b.held_at <= ? AND (b.closed_at IS NULL OR b.closed_at > ?)
+                """)) {
+            query.setLong(1, runId);
+            query.setLong(2, time);
+            query.setLong(3, time);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    bookings.put(rows.getString("spot_id"), new Booking(rows.getString("plate"),
+                            rows.getString("user_id"), rows.getLong("arrival_at")));
+                }
+            }
+        }
+        return Map.copyOf(bookings);
+    }
+
+    private static SecurityView readSecurity(Connection connection, long runId, long time) throws SQLException {
+        if (!hasTable(connection, "sim_security_notice")) {
+            return SecurityView.EMPTY;
+        }
+        var notices = new ArrayList<SecurityNotice>();
+        try (var query = connection.prepareStatement("""
+                SELECT v.*, n.recipient
+                FROM (SELECT * FROM parking_simulation.sim_violation WHERE run_id = ? AND detected_at <= ?
+                      ORDER BY detected_at DESC, violation_id DESC LIMIT 8) v
+                JOIN parking_simulation.sim_security_notice n USING (violation_id)
+                ORDER BY v.detected_at DESC, v.violation_id DESC, n.recipient
+                """)) {
+            query.setLong(1, runId);
+            query.setLong(2, time);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    notices.add(new SecurityNotice(SecurityRecipient.valueOf(rows.getString("recipient")),
+                            readViolation(rows)));
+                }
+            }
+        }
+        var activeSpots = new HashMap<String, Violation>();
+        try (var query = connection.prepareStatement("""
+                SELECT * FROM parking_simulation.sim_violation
+                WHERE run_id = ? AND detected_at <= ? AND (resolved_at IS NULL OR resolved_at > ?)
+                    AND violation_type IN ('UNAUTHORIZED_PARKING', 'PARKING_OVERTIME')
+                """)) {
+            query.setLong(1, runId);
+            query.setLong(2, time);
+            query.setLong(3, time);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    Violation violation = readViolation(rows);
+                    activeSpots.put(violation.observedSpot(), violation);
+                }
+            }
+        }
+        return new SecurityView(List.copyOf(notices), Map.copyOf(activeSpots));
+    }
+
+    private static Violation readViolation(ResultSet rows) throws SQLException {
+        return new Violation(ParkingViolation.valueOf(rows.getString("violation_type")),
+                rows.getLong("detected_at"), rows.getString("observed_plate"), rows.getString("assigned_spot_id"),
+                rows.getString("observed_spot_id"), rows.getBigDecimal("penalty_amount"), rows.getString("currency"));
+    }
+
     private static boolean hasTable(Connection connection, String name) throws SQLException {
         try (var query = connection.prepareStatement("""
                 SELECT 1 FROM information_schema.tables
@@ -218,6 +326,42 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         public double progress(long time) {
             return Math.clamp((time - leftSpotAt) / (double) Math.max(1, exitAt - leftSpotAt), 0, 1);
         }
+    }
+
+    public record RejectionFlow(List<RejectedArrival> recent, int total) {
+        public static final RejectionFlow EMPTY = new RejectionFlow(List.of(), 0);
+    }
+
+    public record RejectedArrival(String plate, String vehicle, long arrivedAt) {
+    }
+
+    public enum SecurityRecipient {
+        CONTROL_CENTER("Control center"), MOBILE_SECURITY("Mobile security");
+
+        private final String label;
+
+        SecurityRecipient(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    public record SecurityView(List<SecurityNotice> notices, Map<String, Violation> activeSpots) {
+        public static final SecurityView EMPTY = new SecurityView(List.of(), Map.of());
+    }
+
+    public record SecurityNotice(SecurityRecipient recipient, Violation violation) {
+    }
+
+    public record Violation(ParkingViolation type, long detectedAt, String plate, String assignedSpot,
+            String observedSpot, BigDecimal penalty, String currency) {
+    }
+
+    public record Booking(String plate, String userId, long arrivalAt) {
     }
 
     public record Edge(long time, String type, String plate, String spot, String rejection) {

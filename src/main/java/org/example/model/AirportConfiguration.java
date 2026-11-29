@@ -38,6 +38,15 @@ public record AirportConfiguration(
     }
 
     public record Settings(int occupancyWarningPercent, int allocationStopPercent) {
+        public int entryDelaySeconds(int capacity, int parked, int arriving) {
+            if (capacity == 0) {
+                return 0;
+            }
+            double load = 100.0 * (parked + arriving) / capacity;
+            double aboveWarning = Math.max(0, load - occupancyWarningPercent) / (100 - occupancyWarningPercent);
+            return (int) Math.round(240 * aboveWarning + 180.0 * arriving / capacity);
+        }
+
         public Settings {
             if (occupancyWarningPercent < 1 || occupancyWarningPercent >= allocationStopPercent
                     || allocationStopPercent > 100) {

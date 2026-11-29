@@ -22,7 +22,6 @@ import javafx.scene.shape.Line;
 import javafx.scene.shape.Polygon;
 import javafx.scene.layout.VBox;
 import org.example.model.AirportConfiguration;
-import org.example.model.ParkingSpot.SpotStatus;
 import org.example.persistence.SimulationView;
 
 /** An airport schematic derived from the currently loaded terminal and zone layout. */
@@ -87,15 +86,9 @@ final class AirportMapPanel extends VBox {
             message.getStyleClass().add("zone-message");
             var bar = new ProgressBar(0);
             bar.setMaxWidth(Double.MAX_VALUE);
-            var samples = new HBox(3);
-            for (int n = 0; n < Math.min(8, zone.spotIds().size()); n++) {
-                var bay = new Region();
-                bay.getStyleClass().addAll("mini-bay", "free");
-                samples.getChildren().add(bay);
-            }
             var heading = new HBox(4, id, flexibleSpace(), percent);
             heading.setAlignment(Pos.CENTER_LEFT);
-            var content = new VBox(5, heading, bar, details, samples, message);
+            var content = new VBox(5, heading, bar, details, message);
             var button = new Button();
             button.getStyleClass().add("zone-tile");
             button.setGraphic(content);
@@ -104,7 +97,7 @@ final class AirportMapPanel extends VBox {
             button.setAccessibleText("Zone " + zone.zoneId());
             button.setOnAction(event -> chooseZone.accept(zone.zoneId()));
             zoneGrid.add(button, position % columns, position / columns);
-            tiles.put(zone.zoneId(), new ZoneTile(button, percent, details, message, bar, samples));
+            tiles.put(zone.zoneId(), new ZoneTile(button, percent, details, message, bar));
             position++;
         }
         road.setManaged(false);
@@ -141,17 +134,6 @@ final class AirportMapPanel extends VBox {
             boolean restricted = count.atLeast(airport.settings().allocationStopPercent());
             boolean warning = !restricted && count.atLeast(airport.settings().occupancyWarningPercent());
             tile.message().setText(restricted ? "Restricted" : warning ? "Warning" : "Open");
-            var spotIds = airport.zones().get(id).spotIds();
-            for (int i = 0; i < tile.samples().getChildren().size(); i++) {
-                int sampleIndex = i * spotIds.size() / tile.samples().getChildren().size();
-                SpotStatus status = view.states().getOrDefault(spotIds.get(sampleIndex), SpotStatus.UNAVAILABLE);
-                tile.samples().getChildren().get(i).getStyleClass().setAll("mini-bay", switch (status) {
-                    case AVAILABLE -> "free";
-                    case PENDING -> "reserved";
-                    case OCCUPIED -> "parked";
-                    case UNAVAILABLE -> "unavailable";
-                });
-            }
             tile.button().pseudoClassStateChanged(SELECTED, id.equals(selectedZone));
             tile.button().pseudoClassStateChanged(WARNING, warning);
             tile.button().pseudoClassStateChanged(RESTRICTED, restricted);
@@ -223,7 +205,6 @@ final class AirportMapPanel extends VBox {
         return grid;
     }
 
-    private record ZoneTile(Button button, Label percent, Label details, Label message, ProgressBar bar,
-            HBox samples) {
+    private record ZoneTile(Button button, Label percent, Label details, Label message, ProgressBar bar) {
     }
 }

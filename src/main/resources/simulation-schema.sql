@@ -95,3 +95,55 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_spot_baseline (
     PRIMARY KEY (run_id, spot_id),
     FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_reservation (
+    run_id BIGINT NOT NULL,
+    reservation_id BIGINT NOT NULL,
+    plate VARCHAR(24) NOT NULL,
+    spot_id VARCHAR(191) NOT NULL,
+    held_at BIGINT NOT NULL,
+    arrival_at BIGINT NOT NULL,
+    closed_at BIGINT NULL,
+    state ENUM('HELD', 'REDEEMED', 'REJECTED') NOT NULL DEFAULT 'HELD',
+    PRIMARY KEY (run_id, reservation_id),
+    UNIQUE KEY reservation_spot (run_id, spot_id),
+    UNIQUE KEY reservation_vehicle (run_id, plate),
+    FOREIGN KEY (run_id, plate) REFERENCES parking_simulation.sim_driver(run_id, license_plate)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_compliance_event (
+    event_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    run_id BIGINT NOT NULL,
+    executes_at BIGINT NOT NULL,
+    event_type ENUM('CHECK_ENTRY', 'CHECK_EXIT', 'CHECK_OVERTIME', 'RELOCATE') NOT NULL,
+    reference_number BIGINT NOT NULL,
+    processed BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE KEY compliance_event (run_id, event_type, reference_number),
+    INDEX pending_checks (run_id, processed, executes_at, event_id),
+    FOREIGN KEY (run_id, reference_number) REFERENCES parking_simulation.sim_session(run_id, arrival_number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_violation (
+    violation_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    run_id BIGINT NOT NULL,
+    arrival_number BIGINT NOT NULL,
+    violation_type VARCHAR(32) NOT NULL,
+    detected_at BIGINT NOT NULL,
+    resolved_at BIGINT NULL,
+    observed_plate VARCHAR(24) NOT NULL,
+    assigned_spot_id VARCHAR(191) NOT NULL,
+    observed_spot_id VARCHAR(191) NULL,
+    penalty_amount DECIMAL(10,2) NOT NULL,
+    currency CHAR(3) NOT NULL,
+    UNIQUE KEY session_violation (run_id, arrival_number, violation_type),
+    INDEX violation_timeline (run_id, detected_at, violation_id),
+    FOREIGN KEY (run_id, arrival_number) REFERENCES parking_simulation.sim_session(run_id, arrival_number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_security_notice (
+    violation_id BIGINT NOT NULL,
+    recipient ENUM('CONTROL_CENTER', 'MOBILE_SECURITY') NOT NULL,
+    notified_at BIGINT NOT NULL,
+    PRIMARY KEY (violation_id, recipient),
+    FOREIGN KEY (violation_id) REFERENCES parking_simulation.sim_violation(violation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

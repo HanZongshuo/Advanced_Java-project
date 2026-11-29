@@ -36,7 +36,10 @@ public record ParkingSpot(
     public enum SpotStatus {
         AVAILABLE,
         PENDING,
+        BOOKED,
         OCCUPIED,
+        UNAUTHORIZED,
+        OVERTIME,
         UNAVAILABLE
     }
 }

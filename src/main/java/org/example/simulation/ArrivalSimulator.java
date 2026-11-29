@@ -48,10 +48,12 @@ final class ArrivalSimulator {
         drivers = List.copyOf(pool);
     }
 
-    Request generate(Connection connection, long runId, long seed, long number, long virtualAt)
+    Request generate(Connection connection, long runId, long seed, long number, long virtualAt, String bookedPlate)
             throws SQLException {
         var random = new SplittableRandom(seed + number * 0x9E3779B97F4A7C15L);
-        Driver driver = drivers.get(random.nextInt(drivers.size()));
+        Driver driver = bookedPlate == null ? drivers.get(random.nextInt(drivers.size()))
+                : drivers.stream().filter(candidate -> candidate.plate().equals(bookedPlate)).findFirst()
+                        .orElseThrow(() -> new SQLException("Booked vehicle is missing from the run snapshot"));
         FlightChoice flight = chooseFlight(connection, runId, virtualAt, random);
         boolean subscriptionValid = driver.identityActive() && driver.subscriptionActive()
                 && driver.validFrom() <= virtualAt && virtualAt < driver.validUntil();
@@ -62,8 +64,8 @@ final class ArrivalSimulator {
             case MOTORCYCLE -> 0;
         };
         boolean electric = Math.floorMod(new SplittableRandom(vehicleHash).nextInt(), 100) < evPercent;
-        boolean charging = electric && random.nextInt(100) < EV_CHARGING_REQUEST_PERCENT;
-        boolean accessible = random.nextInt(100) < ACCESSIBLE_REQUEST_PERCENT;
+        boolean charging = bookedPlate == null && electric && random.nextInt(100) < EV_CHARGING_REQUEST_PERCENT;
+        boolean accessible = bookedPlate == null && random.nextInt(100) < ACCESSIBLE_REQUEST_PERCENT;
         int hoursBand = random.nextInt(100);
         long duration = hoursBand < 95 || driver.category() == UserType.PROFESSIONAL_TRANSPORT_OPERATOR
                 ? random.nextLong(1_800, 12 * 3_600)
@@ -75,7 +77,7 @@ final class ArrivalSimulator {
     private static FlightChoice chooseFlight(Connection connection, long runId, long at, SplittableRandom random)
             throws SQLException {
         String sql = """
-                SELECT flight_id, terminal_id, direction, scheduled_at
+                SELECT flight_id, terminal_id, direction, scheduled_at, flight_number
                 FROM parking_simulation.sim_flight WHERE run_id = ? AND scheduled_at >= ?
                 ORDER BY scheduled_at, flight_id LIMIT 80
                 """;
@@ -86,7 +88,7 @@ final class ArrivalSimulator {
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
                     choices.add(new FlightChoice(rows.getLong(1), rows.getString(2),
-                            "DEPARTURE".equals(rows.getString(3)), rows.getLong(4)));
+                            "DEPARTURE".equals(rows.getString(3)), rows.getLong(4), rows.getString(5)));
                 }
             }
         }
@@ -114,7 +116,7 @@ final class ArrivalSimulator {
             boolean subscriptionActive) {
     }
 
-    record FlightChoice(long id, String terminalId, boolean departure, long scheduledAt) {
+    record FlightChoice(long id, String terminalId, boolean departure, long scheduledAt, String number) {
     }
 
     record Request(Driver driver, Dimensions size, FlightChoice flight, boolean subscriptionValid, boolean electric,

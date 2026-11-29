@@ -25,26 +25,38 @@ final class SpotAllocator {
         }
     }
 
-    Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states) {
+    Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
+            String bookedSpot) {
         Recommendation best = null;
         boolean urgent = request.flight().departure() && request.flight().scheduledAt() - time <= 3_600;
 
         for (var zone : airport.zones().values()) {
             List<ParkingLane> lanes = lanesByZone.getOrDefault(zone.zoneId(), List.of());
             int[] traffic = new int[lanes.size()];
-            int occupied = 0;
+            int parked = 0;
+            int arriving = 0;
+            int held = 0;
             for (int index = 0; index < lanes.size(); index++) {
                 for (String spotId : lanes.get(index).spotIds()) {
                     SpotStatus state = states.get(spotId);
-                    if (state == SpotStatus.PENDING || state == SpotStatus.OCCUPIED) {
-                        occupied++;
-                        traffic[index] += state == SpotStatus.PENDING ? 2 : 1;
+                    if (state == SpotStatus.PENDING) {
+                        arriving++;
+                        traffic[index] += 2;
+                    } else if (state == SpotStatus.OCCUPIED || state == SpotStatus.UNAUTHORIZED) {
+                        parked++;
+                        traffic[index]++;
+                    } else if (state == SpotStatus.BOOKED) {
+                        held++;
                     }
                 }
             }
-            if (100L * occupied >= (long) zone.spotIds().size() * airport.settings().allocationStopPercent()) {
+            int capacity = zone.spotIds().size();
+            if (bookedSpot == null
+                    ? 100L * (parked + arriving + held) >= (long) capacity * airport.settings().allocationStopPercent()
+                    : !zone.spotIds().contains(bookedSpot)) {
                 continue;
             }
+            int trafficDelay = airport.settings().entryDelaySeconds(capacity, parked, arriving);
             for (int index = 0; index < lanes.size(); index++) {
                 ParkingLane lane = lanes.get(index);
                 int first = Math.max(0, index - 1);
@@ -58,7 +70,8 @@ final class SpotAllocator {
                 double lessCongested = 1.0 - nearbyTraffic / (2.0 * nearbyCapacity);
                 for (String spotId : lane.spotIds()) {
                     ParkingSpot spot = airport.spots().get(spotId);
-                    if (states.get(spotId) != SpotStatus.AVAILABLE || !eligible(request, spot)) {
+                    if (states.get(spotId) != SpotStatus.AVAILABLE || !eligible(request, spot)
+                            || (bookedSpot != null && !bookedSpot.equals(spotId))) {
                         continue;
                     }
                     var distance = airport.walkingDistanceMeters(spotId, request.flight().terminalId());
@@ -69,9 +82,10 @@ final class SpotAllocator {
                     double fit = spacePreference(request, spot);
                     double score = urgent ? 0.65 * proximity + 0.25 * lessCongested + 0.10 * fit
                             : 0.55 * proximity + 0.30 * lessCongested + 0.15 * fit;
+                    score -= trafficDelay / 1200.0;
                     if (best == null || score > best.score()
                             || (score == best.score() && spotId.compareTo(best.spotId()) < 0)) {
-                        best = new Recommendation(spotId, score);
+                        best = new Recommendation(spotId, score, trafficDelay);
                     }
                 }
             }
@@ -114,6 +128,6 @@ final class SpotAllocator {
         return Math.max(0, fit);
     }
 
-    record Recommendation(String spotId, double score) {
+    record Recommendation(String spotId, double score, int trafficDelay) {
     }
 }
