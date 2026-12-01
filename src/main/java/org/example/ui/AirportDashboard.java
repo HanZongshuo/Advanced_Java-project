@@ -72,6 +72,7 @@ public final class AirportDashboard {
     private final ToggleButton overviewTab = new ToggleButton("Overview");
     private final ToggleButton zoneTab = new ToggleButton("Zone detail");
     private final ToggleButton replayTab = new ToggleButton("Replay");
+    private final ToggleButton userTab = new ToggleButton("User Settings");
     private final Label overall = new Label();
     private final Label overviewCounts = new Label();
     private final Label departingNow = new Label();
@@ -103,6 +104,7 @@ public final class AirportDashboard {
     private final Node overview;
     private final Node zone;
     private final Node replay;
+    private final UserSettingPanel userSettings;
 
     private Screen screen = Screen.OVERVIEW;
     private final Timeline polling = new Timeline(new KeyFrame(Duration.seconds(1), event -> tick()));
@@ -143,6 +145,7 @@ public final class AirportDashboard {
         overview = buildOverview();
         zone = buildZone();
         replay = buildReplay();
+        userSettings = new UserSettingPanel(airport);
 
         root.setTop(buildHeader());
         root.setBottom(buildFooter());
@@ -197,14 +200,21 @@ public final class AirportDashboard {
         zoneTab.setId("zone-tab");
         replayTab.setId("replay-tab");
         var toggles = new ToggleGroup();
-        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab)) {
+        for (ToggleButton tab : List.of(
+                overviewTab, zoneTab, replayTab, userTab)) {
             tab.setToggleGroup(toggles);
             tab.getStyleClass().add("nav-tab");
         }
         overviewTab.setOnAction(event -> showScreen(Screen.OVERVIEW));
         zoneTab.setOnAction(event -> openZone(selectedZone));
         replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
-        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab);
+        userTab.setId("user-settings-tab");
+
+        userTab.setOnAction(event ->
+                showScreen(Screen.USER_SETTINGS));
+
+        navigation.getChildren().addAll(
+                overviewTab, zoneTab, replayTab, userTab);
         return bar;
     }
 
@@ -355,9 +365,26 @@ public final class AirportDashboard {
         }
         screen = next;
         switch (next) {
-            case OVERVIEW -> { overviewTab.setSelected(true); page.setCenter(overview); }
-            case ZONE -> { zoneTab.setSelected(true); page.setCenter(zone); }
-            case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
+
+            case OVERVIEW -> {
+                overviewTab.setSelected(true);
+                page.setCenter(overview);
+            }
+
+            case ZONE -> {
+                zoneTab.setSelected(true);
+                page.setCenter(zone);
+            }
+
+            case REPLAY -> {
+                replayTab.setSelected(true);
+                page.setCenter(replay);
+            }
+
+            case USER_SETTINGS -> {
+                userTab.setSelected(true);
+                page.setCenter(userSettings);
+            }
         }
         if (modeChange) {
             request(Request.REFRESH);
@@ -516,10 +543,11 @@ public final class AirportDashboard {
         overviewCounts.setText(String.format("%,d / %,d parked  ·  %,d arriving", total.parked(),
                 total.capacity(), total.reserved()));
         if (screen == Screen.OVERVIEW) {
+
             renderOverview(zones);
         } else if (screen == Screen.ZONE) {
             renderZone();
-        } else {
+        } else if (screen == Screen.REPLAY) {
             replayMap.update(zones, selectedZone, view);
             renderReplay();
         }
@@ -873,7 +901,7 @@ public final class AirportDashboard {
             return assignment.plate() + "   ·   " + spotId + "   ·   " + statusText(assignment.status());
         }
     }
-    private enum Screen { OVERVIEW, ZONE, REPLAY }
+    private enum Screen { OVERVIEW, ZONE, REPLAY,USER_SETTINGS }
     private enum Category {
         STANDARD("Standard cars"), MOTORCYCLE("Motorcycles"), AIRPORT("Airport staff"),
         AIRLINE("Airline staff"), COMMERCIAL("Commercial"), LONG_TERM("Long-term");

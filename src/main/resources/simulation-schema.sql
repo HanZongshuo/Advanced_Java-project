@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_session (
     flight_id BIGINT NOT NULL,
     terminal_id VARCHAR(191) NOT NULL,
     spot_id VARCHAR(191) NULL,
+    actual_spot_id VARCHAR(191) NULL,
+    wrong_parking BOOLEAN NOT NULL DEFAULT FALSE,
     recommendation_score DOUBLE NULL,
     state ENUM('REJECTED', 'PENDING', 'PARKED', 'LEFT_SPOT', 'EXITED') NOT NULL,
     rejection_reason VARCHAR(80) NULL,
