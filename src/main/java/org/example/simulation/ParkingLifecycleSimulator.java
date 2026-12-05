@@ -29,7 +29,7 @@ final class ParkingLifecycleSimulator {
             case PARK -> {
                 String observedSpot = (settings == null ? ParkingEnforcement.demonstration(number, 23)
                         : settings.occurs(run.seed(), number, 23, settings.wrongParking()))
-                        ? ParkingEnforcement.findWrongSpot(connection, run.id(), number) : null;
+                        ? ParkingEnforcement.findWrongSpot(connection, run.id(), number, at) : null;
                 observeParking(connection, run, number, session, at, session.plate(),
                         observedSpot == null ? session.spotId() : observedSpot);
             }

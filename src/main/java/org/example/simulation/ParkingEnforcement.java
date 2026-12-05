@@ -90,7 +90,7 @@ final class ParkingEnforcement {
         }
     }
 
-    static String findWrongSpot(Connection connection, long runId, long number) throws SQLException {
+    static String findWrongSpot(Connection connection, long runId, long number, long at) throws SQLException {
         try (var query = connection.prepareStatement("""
                 SELECT candidate.spot_id
                 FROM parking_simulation.sim_session s
@@ -105,12 +105,17 @@ final class ParkingEnforcement {
                     AND candidate.max_height_cm >= s.height_cm
                     AND NOT EXISTS (SELECT 1 FROM parking_simulation.sim_reservation b
                         WHERE b.run_id = s.run_id AND b.spot_id = candidate.spot_id AND b.state = 'HELD')
+                    AND NOT EXISTS (SELECT 1 FROM parking_simulation.sim_lane_closure c
+                        WHERE c.run_id = s.run_id AND c.lane_id = candidate.lane_id
+                            AND c.closed_at <= ? AND c.reopens_at > ?)
                 ORDER BY (candidate.lane_id = assigned.lane_id) DESC,
                          ABS(CAST(candidate.position_in_zone AS SIGNED) - CAST(assigned.position_in_zone AS SIGNED)), candidate.spot_id
                 LIMIT 1
                 """)) {
             query.setLong(1, runId);
             query.setLong(2, number);
+            query.setLong(3, at);
+            query.setLong(4, at);
             try (var rows = query.executeQuery()) {
                 return rows.next() ? rows.getString(1) : null;
             }

@@ -10,11 +10,12 @@ import java.util.List;
 import java.util.Map;
 import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.ParkingViolation;
+import org.example.simulation.LaneClosures;
 
 /** A consistent live or historical projection of committed simulator data. */
 public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pendingEvents,
         Map<String, SpotStatus> states, Map<String, Assignment> assignments, List<Edge> events, ExitFlow exitFlow,
-        RejectionFlow rejectionFlow, Map<String, Booking> bookings, SecurityView security) {
+        RejectionFlow rejectionFlow, Map<String, Booking> bookings, SecurityView security, Map<String, Long> laneClosures) {
 
     static SimulationView read(Connection connection, String airportId, Long replayAt, Long replayRun) throws SQLException {
         var states = new HashMap<String, SpotStatus>();
@@ -28,7 +29,7 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         Run run = findRun(connection, airportId, replayRun);
         if (run == null) {
             return new SimulationView(null, null, null, false, Map.copyOf(states), Map.of(), List.of(),
-                    ExitFlow.EMPTY, RejectionFlow.EMPTY, Map.of(), SecurityView.EMPTY);
+                    ExitFlow.EMPTY, RejectionFlow.EMPTY, Map.of(), SecurityView.EMPTY, Map.of());
         }
         long shown = replayAt == null ? run.liveAt() : Math.clamp(replayAt, run.startAt(), run.liveAt());
         if (replayAt != null || replayRun != null) {
@@ -43,9 +44,10 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         var security = readSecurity(connection, run.id(), shown);
         security.activeSpots().forEach((spot, violation) -> states.put(spot,
                 violation.type() == ParkingViolation.UNAUTHORIZED_PARKING ? SpotStatus.UNAUTHORIZED : SpotStatus.OVERTIME));
-        return new SimulationView(run.startAt(), run.liveAt(), shown, run.pending(), Map.copyOf(states),
+        var closures = LaneClosures.active(connection, run.id(), shown);
+        return new SimulationView(run.startAt(), run.liveAt(), shown, run.pending() || !closures.isEmpty(), Map.copyOf(states),
                 Map.copyOf(assignments), readEvents(connection, run.id(), shown), readExitFlow(connection, run.id(), shown),
-                readSpaceRejections(connection, run.id(), shown), bookings, security);
+                readSpaceRejections(connection, run.id(), shown), bookings, security, closures);
     }
 
     private static Run findRun(Connection connection, String airportId, Long replayRun) throws SQLException {

@@ -177,3 +177,14 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_arrival_plan (
     FOREIGN KEY (run_id, plate) REFERENCES parking_simulation.sim_driver(run_id, license_plate),
     FOREIGN KEY (flight_id) REFERENCES parking_simulation.sim_flight(flight_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_lane_closure (
+    run_id BIGINT NOT NULL,
+    lane_id VARCHAR(191) NOT NULL,
+    closed_at BIGINT NOT NULL,
+    reopens_at BIGINT NOT NULL,
+    PRIMARY KEY (run_id, lane_id, closed_at),
+    INDEX lane_reopening (run_id, reopens_at),
+    CHECK (reopens_at > closed_at),
+    FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

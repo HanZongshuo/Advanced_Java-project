@@ -71,6 +71,7 @@ public final class SimulationRunner {
 
     public static final class Playback implements AutoCloseable {
         private final Connection connection;
+        private final AirportConfiguration airport;
         private final Run run;
         private final ArrivalSimulator arrivals;
         private final SpotAllocator allocator;
@@ -81,12 +82,24 @@ public final class SimulationRunner {
         private Playback(Connection connection, AirportConfiguration airport, Run run, BillingService billing,
                 ArrivalSimulator arrivals, ScenarioSettings settings) {
             this.connection = connection;
+            this.airport = airport;
             this.run = run;
             clock = run.virtualAt();
             this.arrivals = arrivals;
             this.settings = settings;
             allocator = new SpotAllocator(airport);
             lifecycle = new ParkingLifecycleSimulator(billing, settings);
+        }
+
+        public void closeLane(String lane, long reopensAt) throws SQLException {
+            if (!airport.lanes().containsKey(lane)) throw new IllegalArgumentException("Unknown parking lane " + lane);
+            try {
+                LaneClosures.close(connection, run.id(), lane, clock, reopensAt);
+                connection.commit();
+            } catch (SQLException | RuntimeException error) {
+                rollback(connection, error);
+                throw error;
+            }
         }
 
         public void step() throws SQLException {
@@ -105,8 +118,19 @@ public final class SimulationRunner {
             try {
                 while (processed < maxEvents) {
                     Event event = nextEvent(connection, run.id());
-                    if (event == null || (limit != null && event.at() > limit)) {
-                        if (event != null && limit > clock) {
+                    if (event == null) {
+                        Long reopening = LaneClosures.nextReopening(connection, run.id(), clock);
+                        if (reopening == null) break;
+                        long until = limit == null ? reopening : Math.min(limit, reopening);
+                        if (until <= clock) break;
+                        writeClock(connection, run.id(), until);
+                        connection.commit();
+                        clock = until;
+                        if (until == reopening) processed++;
+                        continue;
+                    }
+                    if (limit != null && event.at() > limit) {
+                        if (limit > clock) {
                             writeClock(connection, run.id(), limit);
                             connection.commit();
                             clock = limit;
@@ -384,7 +408,7 @@ public final class SimulationRunner {
         }
         if (rejection == null) {
             recommendation = reserve(connection, allocator, request, at, holds.keySet(),
-                    booking == null ? null : booking.spotId());
+                    booking == null ? null : booking.spotId(), LaneClosures.active(connection, run.id(), at).keySet());
             if (recommendation == null) {
                 rejection = "NO_ELIGIBLE_SPACE";
             }
@@ -464,7 +488,8 @@ public final class SimulationRunner {
     }
 
     private static SpotAllocator.Recommendation reserve(Connection connection, SpotAllocator allocator,
-            ArrivalSimulator.Request request, long time, Set<String> holds, String bookedSpot) throws SQLException {
+            ArrivalSimulator.Request request, long time, Set<String> holds, String bookedSpot, Set<String> closedLanes)
+            throws SQLException {
         for (int attempt = 0; attempt < 3; attempt++) {
             Map<String, SpotStatus> states = new HashMap<>();
             try (var query = connection.createStatement();
@@ -478,7 +503,7 @@ public final class SimulationRunner {
                     states.replace(spot, SpotStatus.AVAILABLE, SpotStatus.BOOKED);
                 }
             }
-            var recommendation = allocator.recommend(request, time, states, bookedSpot);
+            var recommendation = allocator.recommend(request, time, states, bookedSpot, closedLanes);
             if (recommendation == null || ParkingLifecycleSimulator.changeSpot(connection, recommendation.spotId(),
                     SpotStatus.AVAILABLE, SpotStatus.PENDING)) {
                 return recommendation;

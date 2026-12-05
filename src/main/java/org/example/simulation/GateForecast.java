@@ -8,6 +8,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 
@@ -81,8 +83,10 @@ public final class GateForecast {
         }
         holds.keySet().forEach(spot -> states.replace(spot, SpotStatus.AVAILABLE, SpotStatus.BOOKED));
         var allocator = new SpotAllocator(airport);
+        var closures = LaneClosures.active(connection, runId, clock);
+        Projection adjusted = new Projection(states, new HashSet<>());
+        Projection original = closures.isEmpty() ? adjusted : new Projection(new HashMap<>(states), new HashSet<>());
         var vehicles = new ArrayList<Vehicle>();
-        var projectedPlates = new HashSet<String>();
         for (var approach : queue) {
             var hold = bookings.get(approach.number());
             if (approach.number() < 0 && hold == null) {
@@ -91,7 +95,8 @@ public final class GateForecast {
             boolean booked = hold != null;
             String bookedSpot = booked ? hold.spotId() : null;
             if (booked) {
-                states.replace(bookedSpot, SpotStatus.BOOKED, SpotStatus.AVAILABLE);
+                adjusted.states().replace(bookedSpot, SpotStatus.BOOKED, SpotStatus.AVAILABLE);
+                original.states().replace(bookedSpot, SpotStatus.BOOKED, SpotStatus.AVAILABLE);
                 bookedPlates.remove(hold.plate());
             }
             long estimate = Math.max(clock, approach.at());
@@ -99,19 +104,25 @@ public final class GateForecast {
             if (planned == null) continue;
             var request = planned.request();
             String plate = request.driver().plate();
-            boolean eligible = !projectedPlates.contains(plate) && (booked || !bookedPlates.contains(plate))
+            boolean eligible = (booked || !bookedPlates.contains(plate))
                     && SimulationRunner.rejectionReason(connection, runId, request) == null;
-            var suggested = eligible ? allocator.recommend(request, estimate, states, bookedSpot) : null;
+            var closed = LaneClosures.closedAt(closures, estimate);
+            var suggested = project(adjusted, allocator, request, estimate, bookedSpot, eligible, closed);
+            var baseline = original == adjusted ? suggested
+                    : project(original, allocator, request, estimate, bookedSpot, eligible, Set.of());
             Long atBay = suggested == null ? null : estimate + request.parkDelay() + suggested.trafficDelay();
-            String bay = suggested == null ? bookedSpot : suggested.spotId();
+            String bay = suggested == null ? null : suggested.spotId();
+            String previousBay = baseline == null ? null : baseline.spotId();
+            Bay previous = previousBay != null && !Objects.equals(previousBay, bay)
+                    ? new Bay(spotZones.get(previousBay), previousBay) : null;
+            if (bay == null && previous == null && booked && !allocator.isClosed(bookedSpot, closed)) bay = bookedSpot;
             String zone = bay == null ? null : spotZones.get(bay);
             String terminal = request.flight().terminalId();
+            Status status = suggested == null ? Status.RECHECK : previous != null ? Status.REROUTED
+                    : booked ? Status.BOOKED : Status.PREVIEW;
             vehicles.add(new Vehicle(approach.number(), approach.at(), plate,
-                    Math.floorMod(approach.number(), 2) == 0 ? "G2" : "G1", zone, bay, terminal, atBay,
-                    suggested == null ? Status.RECHECK : booked ? Status.BOOKED : Status.PREVIEW));
+                    Math.floorMod(approach.number(), 2) == 0 ? "G2" : "G1", zone, bay, terminal, atBay, status, previous));
             if (suggested != null) {
-                states.put(bay, SpotStatus.PENDING);
-                projectedPlates.add(plate);
                 if (request.flight().departure()) {
                     addWalk(walks, approach.number(), clock, until, bay, terminal,
                             request.flight().number(), atBay);
@@ -120,6 +131,20 @@ public final class GateForecast {
         }
         return snapshot(clock, List.copyOf(vehicles), walks);
     }
+
+    private static SpotAllocator.Recommendation project(Projection projection, SpotAllocator allocator,
+            ArrivalSimulator.Request request, long at, String bookedSpot, boolean eligible, Set<String> closed) {
+        String plate = request.driver().plate();
+        if (!eligible || projection.plates().contains(plate)) return null;
+        var suggestion = allocator.recommend(request, at, projection.states(), bookedSpot, closed);
+        if (suggestion != null) {
+            projection.states().put(suggestion.spotId(), SpotStatus.PENDING);
+            projection.plates().add(plate);
+        }
+        return suggestion;
+    }
+
+    private record Projection(Map<String, SpotStatus> states, Set<String> plates) { }
 
     private static Map<String, Reservations.Hold> readHolds(Connection connection, long runId, long clock)
             throws SQLException {
@@ -181,7 +206,7 @@ public final class GateForecast {
     }
 
     public enum Status {
-        PREVIEW("Preview"), BOOKED("Booked"), RECHECK("Recheck at entry");
+        PREVIEW("Preview"), BOOKED("Booked"), REROUTED("Rerouted"), RECHECK("Recheck at entry");
 
         private final String label;
 
@@ -195,7 +220,9 @@ public final class GateForecast {
     }
 
     public record Vehicle(long number, long at, String plate, String gate, String zone, String bay, String terminal,
-            Long atBay, Status status) { }
+            Long atBay, Status status, Bay previous) { }
+
+    public record Bay(String zone, String id) { }
 
     public record Walk(long number, long at, int people, String zone, String bay, String terminal, String flight,
             int distance) { }

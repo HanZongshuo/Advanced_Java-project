@@ -96,6 +96,12 @@ public final class AirportDashboard {
     private final VBox zoneExitFeed = new VBox(6);
     private final Label zoneTitle = sectionTitle("");
     private final Label zoneSummary = new Label();
+    private final TextField laneReopens = new TextField();
+    private final Label laneClosureStatus = new Label();
+    private final Button closeLaneButton = new Button("Close lane");
+    private boolean savingLaneClosure;
+    private static final DateTimeFormatter REOPEN_INPUT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT).withZone(ZoneOffset.UTC);
     private final VBox categories = new VBox(8);
     private final VBox alerts = new VBox(6);
     private final VBox securityFeed = new VBox(6);
@@ -154,7 +160,7 @@ public final class AirportDashboard {
         var initial = new LinkedHashMap<String, SpotStatus>();
         airport.spots().forEach((id, spot) -> initial.put(id, spot.status()));
         view = new SimulationView(null, null, null, false, initial, Map.of(), List.of(),
-                SimulationView.ExitFlow.EMPTY, SimulationView.RejectionFlow.EMPTY, Map.of(), SimulationView.SecurityView.EMPTY);
+                SimulationView.ExitFlow.EMPTY, SimulationView.RejectionFlow.EMPTY, Map.of(), SimulationView.SecurityView.EMPTY, Map.of());
         airportMap = new AirportMapPanel(airport, this::openZone);
         replayMap = new AirportMapPanel(airport, zoneId -> {
             selectedZone = zoneId;
@@ -323,6 +329,7 @@ public final class AirportDashboard {
             }
         });
         lanePicker.valueProperty().addListener((obs, previous, selected) -> {
+            laneReopens.clear();
             if (!configuringControls) {
                 renderZone();
             }
@@ -351,7 +358,16 @@ public final class AirportDashboard {
             }
         });
         zoneExitFeed.setId("zone-exit-feed");
-        var detail = new VBox(14, sectionCard("Assigned vehicles", vehicleList),
+        laneReopens.setId("lane-reopens");
+        laneReopens.setPromptText("yyyy-MM-dd HH:mm:ss");
+        laneReopens.setOnAction(event -> scheduleLaneClosure());
+        closeLaneButton.setId("close-lane");
+        closeLaneButton.setOnAction(event -> scheduleLaneClosure());
+        laneClosureStatus.setId("lane-closure-status");
+        laneClosureStatus.setWrapText(true);
+        var closure = sectionCard("Lane access", new VBox(7, laneClosureStatus,
+                new Label("Reopen at (virtual UTC)"), laneReopens, closeLaneButton));
+        var detail = new VBox(14, closure, sectionCard("Assigned vehicles", vehicleList),
                 card(spotDetails), sectionCard("Departing from zone", zoneExitFeed));
         detail.setPrefWidth(340);
         detail.setMinWidth(295);
@@ -727,6 +743,77 @@ public final class AirportDashboard {
         return violation.currency() + " " + violation.penalty().toPlainString();
     }
 
+    private ParkingLane selectedLane() {
+        var group = lanePicker.getValue();
+        return group != null && group.lanes().size() == 1 ? group.lanes().getFirst() : null;
+    }
+
+    private void renderLaneClosure() {
+        var lane = selectedLane();
+        boolean available = lane != null && view.liveAt() != null && !savingLaneClosure;
+        laneReopens.setDisable(!available);
+        closeLaneButton.setDisable(!available);
+        if (savingLaneClosure) return;
+        Long reopens = lane == null ? null : view.laneClosures().get(lane.laneId());
+        closeLaneButton.setText(reopens == null ? "Close lane" : "Update reopening time");
+        if (lane == null) {
+            laneClosureStatus.setText("Select an individual lane in the Lane group dropdown.");
+        } else if (view.liveAt() == null) {
+            laneClosureStatus.setText("Start the simulation to schedule a closure.");
+        } else {
+            laneClosureStatus.setText(reopens == null ? lane.laneId() + " is open"
+                    : lane.laneId() + " closed until " + REOPEN_INPUT.format(Instant.ofEpochSecond(reopens)) + " UTC");
+            if (laneReopens.getText().isBlank() && !laneReopens.isFocused()) {
+                laneReopens.setText(REOPEN_INPUT.format(Instant.ofEpochSecond(reopens == null ? view.liveAt() + 1800 : reopens)));
+            }
+        }
+    }
+
+    private void scheduleLaneClosure() {
+        var lane = selectedLane();
+        if (lane == null || view.liveAt() == null || savingLaneClosure) return;
+        long reopens;
+        try {
+            reopens = java.time.LocalDateTime.parse(laneReopens.getText().strip(), REOPEN_INPUT).toEpochSecond(ZoneOffset.UTC);
+            if (reopens <= view.liveAt()) {
+                issue.setText("Reopening must be after the current virtual time");
+                return;
+            }
+        } catch (java.time.format.DateTimeParseException error) {
+            issue.setText("Use yyyy-MM-dd HH:mm:ss for the virtual reopening time");
+            return;
+        }
+        savingLaneClosure = true;
+        laneClosureStatus.setText("Saving closure for " + lane.laneId() + "…");
+        renderLaneClosure();
+        worker.execute(() -> {
+            String error = null;
+            try {
+                if (playback == null) {
+                    try (var paused = repository.openPlayback(airport)) {
+                        paused.closeLane(lane.laneId(), reopens);
+                    }
+                } else {
+                    playback.closeLane(lane.laneId(), reopens);
+                }
+            } catch (Exception failure) {
+                error = failure.getMessage() == null ? failure.toString() : failure.getMessage();
+            }
+            String result = error;
+            Platform.runLater(() -> {
+                if (closed) return;
+                savingLaneClosure = false;
+                if (result == null) {
+                    laneReopens.clear();
+                    request(Request.REFRESH);
+                } else {
+                    renderLaneClosure();
+                    issue.setText(result);
+                }
+            });
+        });
+    }
+
     private void renderZone() {
         if (lanePicker.getValue() == null) {
             return;
@@ -746,7 +833,8 @@ public final class AirportDashboard {
         if (selectedSpot != null && !layout.spotIds().contains(selectedSpot)) {
             selectedSpot = null;
         }
-        laneCanvas.show(lanePicker.getValue().lanes(), view.states(), search.getText(), selectedSpot);
+        renderLaneClosure();
+        laneCanvas.show(lanePicker.getValue().lanes(), view.states(), search.getText(), selectedSpot, view.laneClosures());
         var rows = filteredSpotIds().stream().filter(view.assignments()::containsKey).map(id ->
                 new VehicleRow(id, view.assignments().get(id))).toList();
         if (!vehicleList.getItems().equals(rows)) {
@@ -874,7 +962,7 @@ public final class AirportDashboard {
         replayZoomButton.setText(replayZoom ? "Airport map" : "Zone " + selectedZone + " lanes");
         if (replayZoom) {
             var lanes = airport.lanes().values().stream().filter(lane -> lane.zoneId().equals(selectedZone)).toList();
-            replayLanes.show(lanes, view.states(), "", replaySpot);
+            replayLanes.show(lanes, view.states(), "", replaySpot, view.laneClosures());
         }
         var picked = replaySpot == null ? null : view.assignments().get(replaySpot);
         replaySelection.setText(replaySpot == null ? "" : replaySpot + "   ·   "

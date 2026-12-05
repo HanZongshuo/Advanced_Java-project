@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingLane;
 import org.example.model.ParkingSpot;
@@ -16,17 +17,20 @@ final class SpotAllocator {
     private static final long LONG_STAY_SECONDS = 3 * 86_400L;
 
     private final AirportConfiguration airport;
+    private final Map<String, String> lanesBySpot = new HashMap<>();
     private final Map<String, List<ParkingLane>> lanesByZone = new HashMap<>();
 
     SpotAllocator(AirportConfiguration airport) {
         this.airport = airport;
         for (ParkingLane lane : airport.lanes().values()) {
+            lane.spotIds().forEach(spot -> lanesBySpot.put(spot, lane.laneId()));
             lanesByZone.computeIfAbsent(lane.zoneId(), id -> new ArrayList<>()).add(lane);
         }
     }
 
     Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
-            String bookedSpot) {
+            String bookedSpot, Set<String> closedLanes) {
+        if (isClosed(bookedSpot, closedLanes)) bookedSpot = null;
         Recommendation best = null;
         boolean urgent = request.flight().departure() && request.flight().scheduledAt() - time <= 3_600;
 
@@ -59,6 +63,7 @@ final class SpotAllocator {
             int trafficDelay = airport.settings().entryDelaySeconds(capacity, parked, arriving);
             for (int index = 0; index < lanes.size(); index++) {
                 ParkingLane lane = lanes.get(index);
+                if (closedLanes.contains(lane.laneId())) continue;
                 int first = Math.max(0, index - 1);
                 int last = Math.min(lanes.size() - 1, index + 1);
                 int nearbyTraffic = 0;
@@ -91,6 +96,11 @@ final class SpotAllocator {
             }
         }
         return best;
+    }
+
+    boolean isClosed(String spot, Set<String> closedLanes) {
+        String lane = lanesBySpot.get(spot);
+        return lane != null && closedLanes.contains(lane);
     }
 
     private static boolean eligible(ArrivalSimulator.Request request, ParkingSpot spot) {

@@ -32,6 +32,7 @@ final class LaneCanvas extends Canvas {
     private Map<String, SpotStatus> statuses = Map.of();
     private String search = "";
     private String selected;
+    private Map<String, Long> closures = Map.of();
     private boolean pulse;
     private boolean hasReservations;
 
@@ -56,11 +57,12 @@ final class LaneCanvas extends Canvas {
         }
     }
 
-    void show(List<ParkingLane> lanes, Map<String, SpotStatus> statuses, String search, String selected) {
+    void show(List<ParkingLane> lanes, Map<String, SpotStatus> statuses, String search, String selected, Map<String, Long> closures) {
         this.lanes = lanes;
         this.statuses = statuses;
         this.search = search.strip().toUpperCase(Locale.ROOT);
         this.selected = selected;
+        this.closures = closures;
         redraw();
     }
 
@@ -121,6 +123,10 @@ final class LaneCanvas extends Canvas {
         double ratio = pressure / (2.0 * lane.spotIds().size());
         String traffic = ratio >= 0.70 ? "High traffic" : ratio >= 0.40 ? "Moderate traffic" : "Low traffic";
         Color laneColor = ratio >= 0.70 ? RED : ratio >= 0.40 ? AMBER : GREEN;
+        if (closures.containsKey(lane.laneId())) {
+            traffic = "Closed to new arrivals";
+            laneColor = RED;
+        }
         graphics.setFill(INK);
         graphics.setFont(Font.font("System", FontWeight.BOLD, 12));
         graphics.fillText(lane.laneId() + "  ·  " + traffic, PADDING + 7, top + 22, 200);

@@ -183,3 +183,6 @@
 .gate-icon-frame { -fx-min-width: 43; -fx-min-height: 42; -fx-background-color: #eff5fb; -fx-background-radius: 8; }
 .nav-tab { -fx-min-width: 132; -fx-min-height: 38; -fx-font-size: 13px; }
 .header-kpi .progress-bar { -fx-pref-height: 8; }
+
+.gate-bay-before { -fx-text-fill: #a23938; -fx-font-size: 11px; }
+.gate-bay-after { -fx-text-fill: #0b6959; -fx-font-weight: bold; -fx-font-size: 11px; }

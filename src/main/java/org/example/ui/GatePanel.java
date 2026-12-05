@@ -32,6 +32,7 @@ final class GatePanel extends VBox {
     private final Label detailTitle = new Label("Selected vehicle");
     private final Label subject = new Label();
     private final Label path = new Label();
+    private final VBox reassignment = new VBox(2);
     private final Label terminal = new Label();
     private final Label eta = new Label();
     private final Label etaTitle = new Label("ETA at bay (UTC)");
@@ -63,7 +64,19 @@ final class GatePanel extends VBox {
         addColumn(vehicles, "Planned (UTC)", 95, v -> time(v.at()));
         addColumn(vehicles, "Plate", 105, Vehicle::plate);
         addColumn(vehicles, "Entry gate", 75, Vehicle::gate);
-        addColumn(vehicles, "Suggested bay", 135, v -> v.bay() == null ? "—" : "Zone " + v.zone() + " · " + v.bay());
+        var bayColumn = addColumn(vehicles, "Suggested bay", 160,
+                v -> v.previous() != null ? bayText(v.previous().zone(), v.previous().id()) + " → " + currentBay(v)
+                        : v.bay() == null ? "—" : currentBay(v));
+        bayColumn.setCellFactory(column -> new TableCell<>() {
+            @Override protected void updateItem(String value, boolean empty) {
+                super.updateItem(value, empty);
+                var row = getIndex() >= 0 && getIndex() < vehicles.getItems().size()
+                        ? vehicles.getItems().get(getIndex()) : null;
+                boolean changed = !empty && row != null && row.previous() != null;
+                setText(empty || changed ? null : row != null && row.bay() == null ? "—" : value);
+                setGraphic(changed ? new VBox(0, previousBay(row), updatedBay(row)) : null);
+            }
+        });
         var statusColumn = addColumn(vehicles, "Status", 126, v -> v.status().label());
         statusColumn.setCellFactory(column -> new TableCell<>() {
             private final Label pill = new Label();
@@ -74,7 +87,7 @@ final class GatePanel extends VBox {
                     pill.setText(value);
                     String style = switch (value) {
                         case "Preview" -> "preview";
-                        case "Booked" -> "confirmed";
+                        case "Booked", "Rerouted" -> "confirmed";
                         default -> "neutral";
                     };
                     pill.getStyleClass().setAll("label", "gate-pill", "gate-status-" + style);
@@ -124,7 +137,7 @@ final class GatePanel extends VBox {
         iconFrame.getStyleClass().add("gate-icon-frame");
         var detailHeader = new HBox(12, iconFrame, new VBox(3, subject, path));
         detailHeader.setAlignment(Pos.CENTER_LEFT);
-        var details = new VBox(9, detailHeader, divider, map, detailStatus);
+        var details = new VBox(9, detailHeader, reassignment, divider, map, detailStatus);
         details.getStyleClass().add("gate-details");
         VBox.setVgrow(map, Priority.ALWAYS);
         var columns = new GridPane();
@@ -135,6 +148,8 @@ final class GatePanel extends VBox {
         GridPane.setVgrow(lists, Priority.ALWAYS);
         VBox.setVgrow(columns, Priority.ALWAYS);
         getChildren().add(columns);
+        reassignment.setId("gate-reassignment");
+        reassignment.managedProperty().bind(reassignment.visibleProperty());
         update(GateForecast.Snapshot.EMPTY);
     }
 
@@ -172,6 +187,7 @@ final class GatePanel extends VBox {
             icon.setContent(CAR_ICON);
             subject.setText("Select a vehicle or group");
             path.setText("");
+            reassignment.setVisible(false);
             terminal.setText("—");
             etaTitle.setText("ETA at bay (UTC)");
             eta.setText("—");
@@ -186,6 +202,10 @@ final class GatePanel extends VBox {
         icon.setContent(CAR_ICON);
         subject.setText(vehicle.plate());
         path.setText(vehicle.gate() + (vehicle.bay() == null ? "" : " → Zone " + vehicle.zone() + " → " + vehicle.bay()));
+        reassignment.setVisible(vehicle.previous() != null);
+        if (vehicle.previous() != null) {
+            reassignment.getChildren().setAll(previousBay(vehicle), updatedBay(vehicle));
+        }
         terminal.setText(vehicle.terminal());
         etaTitle.setText("ETA at bay (UTC)");
         eta.setText(vehicle.atBay() == null ? "—" : time(vehicle.atBay()));
@@ -193,12 +213,15 @@ final class GatePanel extends VBox {
         switch (vehicle.status()) {
             case PREVIEW -> setStatus("Preview · confirmed at arrival", "preview");
             case BOOKED -> setStatus("Booked · space held for this vehicle", "confirmed");
-            case RECHECK -> setStatus("Recheck at entry · assignment pending", "neutral");
+            case REROUTED -> setStatus("Lane closure · alternative preview, confirmed at arrival", "preview");
+            case RECHECK -> setStatus(vehicle.previous() == null ? "Recheck at entry · assignment pending"
+                    : "Lane closure · no suitable alternative yet", "neutral");
         }
     }
 
     private void showWalk(Walk walk) {
         detailTitle.setText("Selected pedestrian group");
+        reassignment.setVisible(false);
         icon.setContent("M13 5 A2 2 0 1 1 12.99 5 M8 12 L11 8 L14 9 L17 13 H20 M11 8 L10 15 L14 17 L16 22 M10 15 L8 20 L5 22");
         subject.setText(walk.people() + (walk.people() == 1 ? " person" : " people"));
         path.setText(walk.bay() + " → Walkway " + walk.zone() + " → " + walk.terminal());
@@ -207,6 +230,26 @@ final class GatePanel extends VBox {
         eta.setText(time(walk.at()));
         map.select(null, walk.zone(), walk.terminal());
         setStatus("Walking distance · " + walk.distance() + " m", "confirmed");
+    }
+
+    private static String bayText(String zone, String spot) {
+        return "Zone " + zone + " · " + spot;
+    }
+
+    private static String currentBay(Vehicle row) {
+        return row.bay() == null ? "No alternative" : bayText(row.zone(), row.bay());
+    }
+
+    private static Label previousBay(Vehicle row) {
+        var label = new Label(bayText(row.previous().zone(), row.previous().id()));
+        label.getStyleClass().add("gate-bay-before");
+        return label;
+    }
+
+    private static Label updatedBay(Vehicle row) {
+        var label = new Label("→ " + currentBay(row));
+        label.getStyleClass().add(row.bay() == null ? "gate-bay-before" : "gate-bay-after");
+        return label;
     }
 
     private void setStatus(String text, String style) {
