@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_run (
     seed BIGINT NOT NULL,
     virtual_at BIGINT NOT NULL,
     arrival_end_at BIGINT NOT NULL,
-    UNIQUE KEY layout_run (layout_database, airport_id)
+    KEY layout_run (layout_database, airport_id, run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS parking_simulation.sim_driver (
@@ -146,4 +146,34 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_security_notice (
     notified_at BIGINT NOT NULL,
     PRIMARY KEY (violation_id, recipient),
     FOREIGN KEY (violation_id) REFERENCES parking_simulation.sim_violation(violation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_scenario_draft (
+    layout_database VARCHAR(64) NOT NULL,
+    airport_id VARCHAR(191) NOT NULL,
+    settings TEXT NOT NULL,
+    PRIMARY KEY (layout_database, airport_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_scenario (
+    run_id BIGINT PRIMARY KEY,
+    settings TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_arrival_plan (
+    run_id BIGINT NOT NULL,
+    arrival_number BIGINT NOT NULL,
+    planned_at BIGINT NOT NULL,
+    plate VARCHAR(24) NOT NULL,
+    flight_id BIGINT NOT NULL,
+    expected_seconds BIGINT NOT NULL,
+    electric BOOLEAN NOT NULL,
+    charging_required BOOLEAN NOT NULL,
+    accessible_required BOOLEAN NOT NULL,
+    next_delay BIGINT NOT NULL,
+    park_delay BIGINT NOT NULL,
+    PRIMARY KEY (run_id, arrival_number),
+    FOREIGN KEY (run_id, plate) REFERENCES parking_simulation.sim_driver(run_id, license_plate),
+    FOREIGN KEY (flight_id) REFERENCES parking_simulation.sim_flight(flight_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

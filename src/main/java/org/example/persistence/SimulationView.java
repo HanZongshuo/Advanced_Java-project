@@ -16,7 +16,7 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         Map<String, SpotStatus> states, Map<String, Assignment> assignments, List<Edge> events, ExitFlow exitFlow,
         RejectionFlow rejectionFlow, Map<String, Booking> bookings, SecurityView security) {
 
-    static SimulationView read(Connection connection, String airportId, Long replayAt) throws SQLException {
+    static SimulationView read(Connection connection, String airportId, Long replayAt, Long replayRun) throws SQLException {
         var states = new HashMap<String, SpotStatus>();
         try (var query = connection.createStatement();
                 var rows = query.executeQuery("SELECT spot_id, status FROM mia_parking_spot")) {
@@ -25,17 +25,17 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
             }
         }
 
-        Run run = findRun(connection, airportId);
+        Run run = findRun(connection, airportId, replayRun);
         if (run == null) {
             return new SimulationView(null, null, null, false, Map.copyOf(states), Map.of(), List.of(),
                     ExitFlow.EMPTY, RejectionFlow.EMPTY, Map.of(), SecurityView.EMPTY);
         }
         long shown = replayAt == null ? run.liveAt() : Math.clamp(replayAt, run.startAt(), run.liveAt());
-        if (replayAt != null) {
+        if (replayAt != null || replayRun != null) {
             readBaseline(connection, run.id(), states);
         }
         Map<String, Assignment> assignments = readAssignments(connection, run.id(), shown);
-        if (replayAt != null) {
+        if (replayAt != null || replayRun != null) {
             assignments.forEach((spot, assignment) -> states.put(spot, assignment.status()));
         }
         var bookings = readBookings(connection, run.id(), shown);
@@ -48,7 +48,7 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                 readSpaceRejections(connection, run.id(), shown), bookings, security);
     }
 
-    private static Run findRun(Connection connection, String airportId) throws SQLException {
+    private static Run findRun(Connection connection, String airportId, Long replayRun) throws SQLException {
         if (!hasTable(connection, "sim_run")) {
             return null;
         }
@@ -63,9 +63,11 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                        EXISTS(SELECT 1 FROM parking_simulation.sim_event e
                               WHERE e.run_id = r.run_id AND NOT e.processed) %s AS pending
                 FROM parking_simulation.sim_run r
-                WHERE r.layout_database = DATABASE() AND r.airport_id = ?
-                """.formatted(pendingChecks))) {
+                WHERE r.layout_database = DATABASE() AND r.airport_id = ? %s
+                ORDER BY r.run_id DESC LIMIT 1
+                """.formatted(pendingChecks, replayRun == null ? "" : "AND r.run_id = ?"))) {
             query.setString(1, airportId);
+            if (replayRun != null) query.setLong(2, replayRun);
             try (var rows = query.executeQuery()) {
                 return rows.next() ? new Run(rows.getLong(1), rows.getLong(2), rows.getLong(3),
                         rows.getBoolean(4)) : null;

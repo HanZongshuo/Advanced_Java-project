@@ -32,19 +32,38 @@ public final class SimulationRunner {
     }
 
     public Playback open(Connection connection, AirportConfiguration airport) throws IOException, SQLException {
+        return open(connection, airport, false);
+    }
+
+    public Playback open(Connection connection, AirportConfiguration airport, boolean newRun)
+            throws IOException, SQLException {
         createSchema(connection);
         BillingSchema.initialize(connection);
         BillingService billing = new BillingService(TariffPolicy.loadDefault());
         lockLayout(connection, airport.airportId());
+        if (newRun) allowMultipleRuns(connection);
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         connection.setAutoCommit(false);
         try {
-            Run run = initialize(connection, airport.airportId());
+            Run previous = latest(connection, airport.airportId());
+            if (newRun && previous != null) {
+                saveBaseline(connection, previous.id());
+                restoreLayout(connection, previous.id());
+            }
+            boolean created = newRun || previous == null;
+            Run run = created ? createRun(connection, airport.airportId()) : previous;
             saveBaseline(connection, run.id());
+            ScenarioSettings settings = ScenarioStore.frozen(connection, airport, run.id());
+            if (settings == null) {
+                settings = created ? ScenarioStore.draft(connection, airport) : ScenarioSettings.defaults(airport);
+                ScenarioStore.freeze(connection, run.id(), settings);
+            }
             Reservations.seed(connection, run);
+            var arrivals = new ArrivalSimulator(connection, run.id(), airport, settings);
+            ArrivalPlan.initialize(connection, run, arrivals);
             connection.commit();
-            return new Playback(connection, airport, run, billing);
-        } catch (SQLException | RuntimeException error) {
+            return new Playback(connection, airport, run, billing, arrivals, settings);
+        } catch (IOException | SQLException | RuntimeException error) {
             rollback(connection, error);
             throw error;
         }
@@ -56,15 +75,18 @@ public final class SimulationRunner {
         private final ArrivalSimulator arrivals;
         private final SpotAllocator allocator;
         private final ParkingLifecycleSimulator lifecycle;
+        private final ScenarioSettings settings;
         private long clock;
 
-        private Playback(Connection connection, AirportConfiguration airport, Run run, BillingService billing) throws SQLException {
+        private Playback(Connection connection, AirportConfiguration airport, Run run, BillingService billing,
+                ArrivalSimulator arrivals, ScenarioSettings settings) {
             this.connection = connection;
             this.run = run;
             clock = run.virtualAt();
-            arrivals = new ArrivalSimulator(connection, run.id());
+            this.arrivals = arrivals;
+            this.settings = settings;
             allocator = new SpotAllocator(airport);
-            lifecycle = new ParkingLifecycleSimulator(billing);
+            lifecycle = new ParkingLifecycleSimulator(billing, settings);
         }
 
         public void step() throws SQLException {
@@ -94,12 +116,16 @@ public final class SimulationRunner {
                     if (event.at() < clock) {
                         throw new SQLException("Pending event predates the simulation clock");
                     }
-                    if (event.type() == EventType.ARRIVAL) {
-                        arrive(connection, run, event, arrivals, allocator);
+                    if (event.type() == EventType.ARRIVAL && postpone(connection, run, event, settings)) {
+                        writeClock(connection, run.id(), event.at());
                     } else {
-                        lifecycle.process(connection, run, event);
+                        if (event.type() == EventType.ARRIVAL) {
+                            arrive(connection, run, event, arrivals, allocator, settings);
+                        } else {
+                            lifecycle.process(connection, run, event);
+                        }
+                        checkpoint(connection, run.id(), event);
                     }
-                    checkpoint(connection, run.id(), event);
                     connection.commit();
                     clock = event.at();
                     processed++;
@@ -149,7 +175,7 @@ public final class SimulationRunner {
         }
     }
 
-    private static void createSchema(Connection connection) throws IOException, SQLException {
+    static void createSchema(Connection connection) throws IOException, SQLException {
         try (InputStream input = SimulationRunner.class.getResourceAsStream("/simulation-schema.sql")) {
             if (input == null) {
                 throw new IOException("Missing simulation-schema.sql");
@@ -178,10 +204,11 @@ public final class SimulationRunner {
         }
     }
 
-    private static Run initialize(Connection connection, String airportId) throws SQLException {
+    private static Run latest(Connection connection, String airportId) throws SQLException {
         try (var query = connection.prepareStatement("""
                 SELECT run_id, seed, virtual_at, arrival_end_at
                 FROM parking_simulation.sim_run WHERE layout_database = DATABASE() AND airport_id = ?
+                ORDER BY run_id DESC LIMIT 1
                 """)) {
             query.setString(1, airportId);
             try (var rows = query.executeQuery()) {
@@ -190,7 +217,10 @@ public final class SimulationRunner {
                 }
             }
         }
+        return null;
+    }
 
+    private static Run createRun(Connection connection, String airportId) throws SQLException {
         long id;
         try (var insert = connection.prepareStatement("""
                 INSERT INTO parking_simulation.sim_run (layout_database, airport_id, seed, virtual_at, arrival_end_at)
@@ -231,6 +261,32 @@ public final class SimulationRunner {
         }
         enqueue(connection, id, start, EventType.ARRIVAL, 1);
         return new Run(id, SEED, start, end);
+    }
+
+    private static void allowMultipleRuns(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("""
+                SELECT NON_UNIQUE FROM information_schema.statistics
+                WHERE table_schema='parking_simulation' AND table_name='sim_run' AND index_name='layout_run'
+                    AND seq_in_index=1
+                """)) {
+            if (!rows.next() || rows.getBoolean(1)) return;
+        }
+        try (var statement = connection.createStatement()) {
+            statement.execute("""
+                    ALTER TABLE parking_simulation.sim_run DROP INDEX layout_run,
+                    ADD INDEX layout_run (layout_database, airport_id, run_id)
+                    """);
+        }
+    }
+
+    private static void restoreLayout(Connection connection, long runId) throws SQLException {
+        try (var reset = connection.prepareStatement("""
+                UPDATE mia_parking_spot p JOIN parking_simulation.sim_spot_baseline b ON b.spot_id=p.spot_id
+                SET p.status=b.status WHERE b.run_id=?
+                """)) {
+            reset.setLong(1, runId);
+            reset.executeUpdate();
+        }
     }
 
     private static void snapshotDrivers(Connection connection, long id) throws SQLException {
@@ -309,15 +365,16 @@ public final class SimulationRunner {
     }
 
     private static void arrive(Connection connection, Run run, Event event, ArrivalSimulator arrivals,
-            SpotAllocator allocator) throws SQLException {
+            SpotAllocator allocator, ScenarioSettings settings) throws SQLException {
         long at = event.at();
         long number = event.reference();
         var holds = Reservations.active(connection, run.id(), at);
         Reservations.Hold booking = number < 0 ? holds.values().stream()
                 .filter(hold -> hold.id() == -number).findFirst()
                 .orElseThrow(() -> new SQLException("Missing hold for a scheduled parking reservation")) : null;
-        ArrivalSimulator.Request request = arrivals.generate(connection, run.id(), run.seed(), number, at,
-                booking == null ? null : booking.plate());
+        var planned = ArrivalPlan.read(connection, arrivals, run.id(), number, at);
+        if (planned == null) throw new SQLException("Missing planned arrival " + number);
+        var request = planned.request();
 
         SpotAllocator.Recommendation recommendation = null;
         String rejection = rejectionReason(connection, run.id(), request);
@@ -336,15 +393,53 @@ public final class SimulationRunner {
         if (booking != null) {
             Reservations.close(connection, run.id(), booking.id(), at, recommendation != null);
         } else {
-            long next = at + request.nextArrivalDelay();
+            long next = planned.at() + request.nextArrivalDelay();
             if (next <= run.arrivalEndAt()) {
-                enqueue(connection, run.id(), next, EventType.ARRIVAL, number + 1);
+                ArrivalPlan.fill(connection, run, arrivals, number + 1, next);
+                enqueue(connection, run.id(), Math.max(at, next), EventType.ARRIVAL, number + 1);
             }
         }
         if (recommendation != null) {
             ParkingEnforcement.scheduleArrival(connection, run.id(), number,
-                    at + request.parkDelay() + recommendation.trafficDelay());
+                    at + request.parkDelay() + recommendation.trafficDelay(),
+                    settings.occurs(run.seed(), number, 7, settings.entryDelay()));
         }
+    }
+
+    private static boolean postpone(Connection connection, Run run, Event event, ScenarioSettings settings)
+            throws SQLException {
+        if (event.reference() < 0) return false;
+        try (var query = connection.prepareStatement("""
+                SELECT COUNT(*) FROM parking_simulation.sim_session
+                WHERE run_id=? AND state IN ('PENDING', 'PARKED', 'LEFT_SPOT')
+                """)) {
+            query.setLong(1, run.id());
+            try (var rows = query.executeQuery()) {
+                rows.next();
+                if (rows.getLong(1) < settings.maxConcurrent()) return false;
+            }
+        }
+        long retry = event.at() + settings.minArrival();
+        try (var query = connection.prepareStatement("""
+                SELECT MIN(executes_at) FROM parking_simulation.sim_event
+                WHERE run_id=? AND NOT processed AND event_type<>'ARRIVAL'
+                """)) {
+            query.setLong(1, run.id());
+            try (var rows = query.executeQuery()) {
+                if (rows.next()) {
+                    Long movement = rows.getObject(1, Long.class);
+                    if (movement != null) retry = Math.max(event.at() + 1, movement);
+                }
+            }
+        }
+        try (var update = connection.prepareStatement("""
+                UPDATE parking_simulation.sim_event SET executes_at=? WHERE event_id=? AND NOT processed
+                """)) {
+            update.setLong(1, retry);
+            update.setLong(2, event.id());
+            if (update.executeUpdate() != 1) throw new SQLException("Could not postpone planned arrival");
+        }
+        return true;
     }
 
     static String rejectionReason(Connection connection, long runId, ArrivalSimulator.Request request)

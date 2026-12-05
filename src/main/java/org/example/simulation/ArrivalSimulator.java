@@ -6,6 +6,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.example.model.AirportConfiguration;
 import java.util.SplittableRandom;
 import org.example.model.ParkingSpot.Dimensions;
 import org.example.model.User.UserType;
@@ -17,11 +21,16 @@ final class ArrivalSimulator {
     private static final int COMMERCIAL_EV_PERCENT = 10;
     private static final int EV_CHARGING_REQUEST_PERCENT = 35;
     private static final int ACCESSIBLE_REQUEST_PERCENT = 2;
-    private static final int DAY_SECONDS = 86_400;
 
     private final List<Driver> drivers;
+    private final Map<String, Driver> byPlate;
+    private final AirportConfiguration airport;
+    private final ScenarioSettings settings;
 
-    ArrivalSimulator(Connection connection, long runId) throws SQLException {
+    ArrivalSimulator(Connection connection, long runId, AirportConfiguration airport, ScenarioSettings settings)
+            throws SQLException {
+        this.airport = airport;
+        this.settings = settings;
         String sql = """
                 SELECT user_id, identity_ref, category, identity_active, license_plate, vehicle_type,
                        subscription_number, valid_from_utc, valid_until_utc, subscription_active
@@ -46,17 +55,15 @@ final class ArrivalSimulator {
             throw new SQLException("Seed parking_users before running the simulation");
         }
         drivers = List.copyOf(pool);
+        byPlate = drivers.stream().collect(Collectors.toUnmodifiableMap(Driver::plate, Function.identity()));
     }
 
     Request generate(Connection connection, long runId, long seed, long number, long virtualAt, String bookedPlate)
             throws SQLException {
         var random = new SplittableRandom(seed + number * 0x9E3779B97F4A7C15L);
-        Driver driver = bookedPlate == null ? drivers.get(random.nextInt(drivers.size()))
-                : drivers.stream().filter(candidate -> candidate.plate().equals(bookedPlate)).findFirst()
-                        .orElseThrow(() -> new SQLException("Booked vehicle is missing from the run snapshot"));
-        FlightChoice flight = chooseFlight(connection, runId, virtualAt, random);
-        boolean subscriptionValid = driver.identityActive() && driver.subscriptionActive()
-                && driver.validFrom() <= virtualAt && virtualAt < driver.validUntil();
+        Driver driver = bookedPlate == null ? drivers.get(random.nextInt(drivers.size())) : driver(bookedPlate);
+        var terminals = airport.zones().get(settings.zone(airport, random)).terminalIds();
+        FlightChoice flight = chooseFlight(connection, runId, virtualAt, random, terminals);
         int vehicleHash = driver.plate().hashCode();
         int evPercent = switch (driver.vehicleType()) {
             case CAR -> CAR_EV_PERCENT;
@@ -66,16 +73,27 @@ final class ArrivalSimulator {
         boolean electric = Math.floorMod(new SplittableRandom(vehicleHash).nextInt(), 100) < evPercent;
         boolean charging = bookedPlate == null && electric && random.nextInt(100) < EV_CHARGING_REQUEST_PERCENT;
         boolean accessible = bookedPlate == null && random.nextInt(100) < ACCESSIBLE_REQUEST_PERCENT;
-        int hoursBand = random.nextInt(100);
-        long duration = hoursBand < 95 || driver.category() == UserType.PROFESSIONAL_TRANSPORT_OPERATOR
-                ? random.nextLong(1_800, 12 * 3_600)
-                : random.nextLong(DAY_SECONDS, 5L * DAY_SECONDS);
-        return new Request(driver, dimensions(driver.vehicleType(), vehicleHash), flight, subscriptionValid, electric,
-                charging, accessible, duration, random.nextLong(6, 25), random.nextLong(45, 151));
+        long duration = settings.duration(random, driver.category() == UserType.PROFESSIONAL_TRANSPORT_OPERATOR);
+        return restore(driver, flight, virtualAt, electric, charging, accessible, duration,
+                random.nextLong(settings.minArrival(), settings.maxArrival() + 1L), random.nextLong(45, 151));
     }
 
-    private static FlightChoice chooseFlight(Connection connection, long runId, long at, SplittableRandom random)
-            throws SQLException {
+    Driver driver(String plate) throws SQLException {
+        var driver = byPlate.get(plate);
+        if (driver == null) throw new SQLException("Vehicle is missing from run snapshot: " + plate);
+        return driver;
+    }
+
+    static Request restore(Driver driver, FlightChoice flight, long virtualAt, boolean electric,
+            boolean charging, boolean accessible, long duration, long delay, long parkDelay) {
+        boolean valid = driver.identityActive() && driver.subscriptionActive()
+                && driver.validFrom() <= virtualAt && virtualAt < driver.validUntil();
+        return new Request(driver, dimensions(driver.vehicleType(), driver.plate().hashCode()), flight, valid,
+                electric, charging, accessible, duration, delay, parkDelay);
+    }
+
+    private static FlightChoice chooseFlight(Connection connection, long runId, long at, SplittableRandom random,
+            java.util.Set<String> terminals) throws SQLException {
         String sql = """
                 SELECT flight_id, terminal_id, direction, scheduled_at, flight_number
                 FROM parking_simulation.sim_flight WHERE run_id = ? AND scheduled_at >= ?
@@ -95,7 +113,9 @@ final class ArrivalSimulator {
         if (choices.isEmpty()) {
             throw new SQLException("No cached flight is available at the virtual arrival time");
         }
-        return choices.get(random.nextInt(choices.size()));
+        var preferred = choices.stream().filter(flight -> terminals.contains(flight.terminalId())).toList();
+        var candidates = preferred.isEmpty() ? choices : preferred;
+        return candidates.get(random.nextInt(candidates.size()));
     }
 
     private static Dimensions dimensions(VehicleType type, int plateHash) {

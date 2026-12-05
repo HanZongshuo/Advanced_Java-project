@@ -26,6 +26,8 @@ public final class BillingRepository {
                 FROM parking_simulation.billing_invoice i
                 JOIN parking_simulation.sim_run r ON r.run_id=i.run_id
                 WHERE r.layout_database=DATABASE() AND r.airport_id=? AND i.issued_at<=?
+                  AND r.run_id=(SELECT MAX(latest.run_id) FROM parking_simulation.sim_run latest
+                      WHERE latest.layout_database=r.layout_database AND latest.airport_id=r.airport_id)
                 """;
         if (filter.invoiceIdOnly()) from += " AND CAST(i.session_id AS CHAR)=?";
         else if (!filter.search().isEmpty()) from += " AND (UPPER(i.plate) LIKE ? ESCAPE '!' OR CAST(i.session_id AS CHAR)=?)";

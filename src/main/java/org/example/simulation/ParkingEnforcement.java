@@ -21,9 +21,9 @@ final class ParkingEnforcement {
         return arrivalNumber > 0 && arrivalNumber % 100 == slot;
     }
 
-    static void scheduleArrival(Connection connection, long runId, long arrivalNumber, long plannedAt)
+    static void scheduleArrival(Connection connection, long runId, long arrivalNumber, long plannedAt, boolean delayed)
             throws SQLException {
-        long actualAt = plannedAt + (demonstration(arrivalNumber, 7) ? 360 : 0);
+        long actualAt = plannedAt + (delayed ? 360 : 0);
         SimulationRunner.enqueue(connection, runId, plannedAt + ENTRY_GRACE_SECONDS, CHECK_ENTRY, arrivalNumber);
         SimulationRunner.enqueue(connection, runId, actualAt, EventType.PARK, arrivalNumber);
     }

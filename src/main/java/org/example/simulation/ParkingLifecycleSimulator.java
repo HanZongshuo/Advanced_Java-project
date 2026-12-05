@@ -10,9 +10,15 @@ import org.example.simulation.SimulationRunner.EventType;
 /** Applies the virtual sensor and exit events after a space has been reserved. */
 final class ParkingLifecycleSimulator {
     private final BillingService billing;
+    private final ScenarioSettings settings;
 
     ParkingLifecycleSimulator(BillingService billing) {
+        this(billing, null);
+    }
+
+    ParkingLifecycleSimulator(BillingService billing, ScenarioSettings settings) {
         this.billing = billing;
+        this.settings = settings;
     }
 
     void process(Connection connection, SimulationRunner.Run run, SimulationRunner.Event event) throws SQLException {
@@ -21,9 +27,10 @@ final class ParkingLifecycleSimulator {
         long number = event.reference();
         switch (event.type()) {
             case PARK -> {
-                String observedSpot = ParkingEnforcement.demonstration(number, 23)
+                String observedSpot = (settings == null ? ParkingEnforcement.demonstration(number, 23)
+                        : settings.occurs(run.seed(), number, 23, settings.wrongParking()))
                         ? ParkingEnforcement.findWrongSpot(connection, run.id(), number) : null;
-                observeParking(connection, run.id(), number, session, at, session.plate(),
+                observeParking(connection, run, number, session, at, session.plate(),
                         observedSpot == null ? session.spotId() : observedSpot);
             }
             case RELOCATE -> {
@@ -31,7 +38,7 @@ final class ParkingLifecycleSimulator {
                 requireSpotTransition(connection, wrongSpot, SpotStatus.UNAUTHORIZED,
                         wrongSpot.equals(session.spotId()) ? SpotStatus.PENDING : SpotStatus.AVAILABLE);
                 ParkingEnforcement.resolve(connection, run.id(), number, ParkingViolation.UNAUTHORIZED_PARKING, at);
-                observeParking(connection, run.id(), number, session, at, session.plate(), session.spotId());
+                observeParking(connection, run, number, session, at, session.plate(), session.spotId());
             }
             case LEAVE_SPOT -> {
                 update(connection, """
@@ -44,7 +51,8 @@ final class ParkingLifecycleSimulator {
                 billing.issue(connection, session.id(), at);
                 SimulationRunner.enqueue(connection, run.id(), at + ParkingEnforcement.EXIT_LIMIT_SECONDS,
                         EventType.CHECK_EXIT, number);
-                int travel = ParkingEnforcement.demonstration(number, 13) ? 480 : ParkingEnforcement.NORMAL_EXIT_SECONDS;
+                int travel = (settings == null ? ParkingEnforcement.demonstration(number, 13)
+                        : settings.occurs(run.seed(), number, 13, settings.exitDelay())) ? 480 : ParkingEnforcement.NORMAL_EXIT_SECONDS;
                 SimulationRunner.enqueue(connection, run.id(), at + travel, EventType.EXIT, number);
             }
             case EXIT -> {
@@ -64,8 +72,9 @@ final class ParkingLifecycleSimulator {
         }
     }
 
-    private static void observeParking(Connection connection, long runId, long number, Session session, long at,
+    private void observeParking(Connection connection, SimulationRunner.Run run, long number, Session session, long at,
             String observedPlate, String observedSpot) throws SQLException {
+        long runId = run.id();
         if (!session.plate().equals(observedPlate) || !session.spotId().equals(observedSpot)) {
             requireSpotTransition(connection, observedSpot,
                     session.spotId().equals(observedSpot) ? SpotStatus.PENDING : SpotStatus.AVAILABLE,
@@ -84,7 +93,8 @@ final class ParkingLifecycleSimulator {
         finishCheck(connection, runId, number, EventType.CHECK_ENTRY, ParkingViolation.ENTRY_TIMEOUT, at);
         long declaredEnd = at + session.expectedSeconds();
         SimulationRunner.enqueue(connection, runId, declaredEnd + 1, EventType.CHECK_OVERTIME, number);
-        int extra = ParkingEnforcement.demonstration(number, 19) ? 900 : 0;
+        int extra = (settings == null ? ParkingEnforcement.demonstration(number, 19)
+                : settings.occurs(run.seed(), number, 19, settings.overstay())) ? 900 : 0;
         SimulationRunner.enqueue(connection, runId, declaredEnd + extra, EventType.LEAVE_SPOT, number);
     }
 

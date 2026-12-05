@@ -49,6 +49,7 @@ import org.example.model.Vehicle.VehicleType;
 import org.example.persistence.MysqlAirportRepository;
 import org.example.persistence.SimulationView;
 import org.example.simulation.GateForecast;
+import org.example.simulation.ScenarioSettings;
 import org.example.simulation.SimulationRunner;
 import org.example.billing.BillingView;
 
@@ -77,6 +78,10 @@ public final class AirportDashboard {
     private final ToggleButton replayTab = new ToggleButton("Replay");
     private final ToggleButton gateTab = new ToggleButton("Gate");
     private final GatePanel gatePanel;
+    private final ToggleButton settingsTab = new ToggleButton("User settings");
+    private final ScenarioPanel scenarioPanel;
+    private final ChoiceBox<Long> replayRuns = new ChoiceBox<>();
+    private boolean updatingReplayRuns;
     private final GateForecast gateForecast;
     private final ToggleButton billingTab = new ToggleButton("Bills");
     private final BillingPanel billingPanel = new BillingPanel(() -> request(Request.REFRESH));
@@ -144,6 +149,7 @@ public final class AirportDashboard {
         this.repository = repository;
         gateForecast = new GateForecast(airport);
         gatePanel = new GatePanel(airport, () -> request(Request.REFRESH));
+        scenarioPanel = new ScenarioPanel(airport, this::saveScenario);
         selectedZone = airport.zones().keySet().iterator().next();
         var initial = new LinkedHashMap<String, SpotStatus>();
         airport.spots().forEach((id, spot) -> initial.put(id, spot.status()));
@@ -220,7 +226,7 @@ public final class AirportDashboard {
         gateTab.setGraphic(gateIcon);
         billingTab.setId("billing-tab");
         var toggles = new ToggleGroup();
-        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, gateTab, billingTab)) {
+        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, gateTab, billingTab, settingsTab)) {
             tab.setToggleGroup(toggles);
             tab.getStyleClass().add("nav-tab");
         }
@@ -229,7 +235,10 @@ public final class AirportDashboard {
         replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
         gateTab.setOnAction(event -> showScreen(Screen.GATE));
         billingTab.setOnAction(event -> showScreen(Screen.BILLS));
-        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, gateTab, billingTab);
+
+        settingsTab.setId("scenario-tab");
+        settingsTab.setOnAction(event -> showScreen(Screen.SETTINGS));
+        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, gateTab, billingTab, settingsTab);
         return bar;
     }
 
@@ -363,7 +372,19 @@ public final class AirportDashboard {
         replayLaneScroll.setPrefViewportHeight(395);
         replayLaneScroll.viewportBoundsProperty().addListener((obs, old, bounds) ->
                 replayLanes.viewportWidth(bounds.getWidth()));
-        var header = new HBox(10, sectionTitle("Historical replay"), stretch(), replayZoomButton, returnButton);
+        replayRuns.setId("replay-run");
+        replayRuns.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(Long run) { return run == null ? "" : "Run #" + run; }
+            @Override public Long fromString(String text) { throw new UnsupportedOperationException(); }
+        });
+        replayRuns.valueProperty().addListener((obs, old, selected) -> {
+            if (!updatingReplayRuns && screen == Screen.REPLAY) {
+                playing = false;
+                replayAt = null;
+                request(Request.REFRESH);
+            }
+        });
+        var header = new HBox(10, sectionTitle("Historical replay"), replayRuns, stretch(), replayZoomButton, returnButton);
         header.setAlignment(Pos.CENTER_LEFT);
         scrubber.setBlockIncrement(60);
         scrubber.valueProperty().addListener((obs, previous, value) -> {
@@ -382,10 +403,15 @@ public final class AirportDashboard {
 
     private void showScreen(Screen next) {
         boolean modeChange = (screen == Screen.REPLAY) != (next == Screen.REPLAY);
-        if (modeChange) {
+        if (modeChange || next == Screen.SETTINGS) {
             playing = false;
             virtualFraction = 0;
             replayAt = next == Screen.REPLAY ? view.liveAt() : null;
+            if (next == Screen.REPLAY) {
+                updatingReplayRuns = true;
+                replayRuns.getSelectionModel().clearSelection();
+                updatingReplayRuns = false;
+            }
         }
         screen = next;
         switch (next) {
@@ -394,8 +420,9 @@ public final class AirportDashboard {
             case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
             case GATE -> { gateTab.setSelected(true); page.setCenter(gatePanel); }
             case BILLS -> { billingTab.setSelected(true); page.setCenter(billingPanel); }
+            case SETTINGS -> { settingsTab.setSelected(true); page.setCenter(scenarioPanel); }
         }
-        if (modeChange || next == Screen.BILLS || next == Screen.GATE) {
+        if (modeChange || next == Screen.BILLS || next == Screen.GATE || next == Screen.SETTINGS) {
             request(Request.REFRESH);
         }
         render();
@@ -483,7 +510,9 @@ public final class AirportDashboard {
             return;
         }
         boolean live = screen != Screen.REPLAY;
-        Long target = live ? null : replayAt == null ? view.liveAt() : replayAt;
+        Long target = live ? null : replayAt;
+        Long replayRun = live ? null : replayRuns.getValue();
+        boolean readDraft = screen == Screen.SETTINGS && !scenarioPanel.loaded();
         boolean keepPlayback = live && playing;
         BillingView.Filter billingFilter = screen == Screen.BILLS ? billingPanel.filter() : null;
         int gateMinutes = screen == Screen.GATE ? gatePanel.windowMinutes() : 0;
@@ -492,6 +521,8 @@ public final class AirportDashboard {
             SimulationView nextView = null;
             BillingView nextBilling = null;
             GateForecast.Snapshot nextGate = null;
+            ScenarioSettings nextDraft = null;
+            List<Long> runs = List.of();
             String failure = null;
             try {
                 if (live && (operation.seconds() > 0 || operation.step())) {
@@ -507,7 +538,10 @@ public final class AirportDashboard {
                 if (!keepPlayback) {
                     closePlayback();
                 }
-                nextView = repository.readSimulationView(airport.airportId(), target);
+                if (readDraft) nextDraft = repository.readScenarioDraft(airport);
+                if (!live) runs = repository.simulationRuns(airport.airportId());
+                nextView = repository.readSimulationView(airport.airportId(), target,
+                        live ? null : replayRun != null ? replayRun : runs.stream().findFirst().orElse(null));
                 if (billingFilter != null) {
                     nextBilling = repository.readBillingView(airport.airportId(), nextView.liveAt(), billingFilter);
                 }
@@ -522,7 +556,18 @@ public final class AirportDashboard {
             String message = failure;
             BillingView billingResult = nextBilling;
             GateForecast.Snapshot gateResult = nextGate;
+            ScenarioSettings draftResult = nextDraft;
+            List<Long> replayResult = runs;
             Platform.runLater(() -> {
+                if (!live && screen == Screen.REPLAY && message == null && !closed
+                        && Objects.equals(replayRun, replayRuns.getValue())) {
+                    updatingReplayRuns = true;
+                    if (!replayRuns.getItems().equals(replayResult)) replayRuns.getItems().setAll(replayResult);
+                    Long selected = replayRun != null ? replayRun : replayResult.stream().findFirst().orElse(null);
+                    if (!Objects.equals(replayRuns.getValue(), selected)) replayRuns.setValue(selected);
+                    updatingReplayRuns = false;
+                }
+                if (draftResult != null && !closed && !scenarioPanel.loaded()) scenarioPanel.load(draftResult);
                 completed(live, target, completed, message);
                 if (!closed && message == null && screen == Screen.BILLS && billingResult != null) {
                     billingPanel.update(billingResult);
@@ -530,6 +575,32 @@ public final class AirportDashboard {
                 if (!closed && message == null && screen == Screen.GATE && gateResult != null
                         && gatePanel.windowMinutes() == gateMinutes) {
                     gatePanel.update(gateResult);
+                }
+            });
+        });
+    }
+
+    private void saveScenario(ScenarioSettings settings, boolean newRun) {
+        playing = false;
+        worker.execute(() -> {
+            String status;
+            try {
+                closePlayback();
+                repository.saveScenarioDraft(airport, settings);
+                if (newRun) {
+                    try (var started = repository.openPlayback(airport, true)) {
+                        // Opening freezes settings and creates the initial plan without advancing time.
+                    }
+                }
+                status = newRun ? "New run is ready. Open Gate or press Play." : "Settings saved for the next run.";
+            } catch (Exception error) {
+                status = error.getMessage() == null ? error.toString() : error.getMessage();
+            }
+            String message = status;
+            Platform.runLater(() -> {
+                if (!closed) {
+                    scenarioPanel.ready(message);
+                    request(Request.REFRESH);
                 }
             });
         });
@@ -1008,7 +1079,7 @@ public final class AirportDashboard {
             return assignment.plate() + "   ·   " + spotId + "   ·   " + statusText(assignment.status());
         }
     }
-    private enum Screen { OVERVIEW, ZONE, REPLAY, GATE, BILLS }
+    private enum Screen { OVERVIEW, ZONE, REPLAY, GATE, BILLS, SETTINGS }
     private enum Category {
         STANDARD("Standard cars"), MOTORCYCLE("Motorcycles"), AIRPORT("Airport staff"),
         AIRLINE("Airline staff"), COMMERCIAL("Commercial"), LONG_TERM("Long-term");

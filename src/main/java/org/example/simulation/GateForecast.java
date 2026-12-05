@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 
@@ -30,10 +29,10 @@ public final class GateForecast {
     }
 
     public Snapshot read(Connection connection, int minutes) throws SQLException {
-        long runId, clock, end, seed;
+        long runId, clock;
         try (var query = connection.prepareStatement("""
-                SELECT run_id, virtual_at, arrival_end_at, seed FROM parking_simulation.sim_run
-                WHERE layout_database = DATABASE() AND airport_id = ?
+                SELECT run_id, virtual_at FROM parking_simulation.sim_run
+                WHERE layout_database = DATABASE() AND airport_id = ? ORDER BY run_id DESC LIMIT 1
                 """)) {
             query.setString(1, airport.airportId());
             try (var rows = query.executeQuery()) {
@@ -42,8 +41,6 @@ public final class GateForecast {
                 }
                 runId = rows.getLong(1);
                 clock = rows.getLong(2);
-                end = rows.getLong(3);
-                seed = rows.getLong(4);
             }
         } catch (SQLException error) {
             if ("42S02".equals(error.getSQLState())) {
@@ -52,27 +49,20 @@ public final class GateForecast {
             throw error;
         }
         long until = clock + 60L * minutes;
-        var queue = new PriorityQueue<Approach>(Comparator.comparingLong(Approach::at).thenComparingLong(Approach::number));
-        try (var query = connection.prepareStatement("""
-                SELECT executes_at, reference_number FROM parking_simulation.sim_event
-                WHERE run_id = ? AND NOT processed AND event_type = 'ARRIVAL' AND executes_at BETWEEN ? AND ?
-                """)) {
-            query.setLong(1, runId);
-            query.setLong(2, clock);
-            query.setLong(3, until);
-            try (var rows = query.executeQuery()) {
-                while (rows.next()) {
-                    queue.add(new Approach(rows.getLong(1), rows.getLong(2)));
-                }
-            }
-        }
         var walks = new ArrayList<Walk>();
         readWalking(connection, runId, clock, until, walks);
+        List<ArrivalPlan.Slot> queue;
+        try {
+            queue = ArrivalPlan.upcoming(connection, runId, until, VEHICLE_LIMIT);
+        } catch (SQLException error) {
+            if ("42S02".equals(error.getSQLState())) return snapshot(clock, List.of(), walks);
+            throw error;
+        }
         if (queue.isEmpty()) {
             return snapshot(clock, List.of(), walks);
         }
         if (cachedRun != runId) {
-            arrivals = new ArrivalSimulator(connection, runId);
+            arrivals = new ArrivalSimulator(connection, runId, airport, ScenarioSettings.defaults(airport));
             cachedRun = runId;
         }
         var holds = readHolds(connection, runId, clock);
@@ -93,9 +83,7 @@ public final class GateForecast {
         var allocator = new SpotAllocator(airport);
         var vehicles = new ArrayList<Vehicle>();
         var projectedPlates = new HashSet<String>();
-        int ordinary = 0;
-        while (!queue.isEmpty()) {
-            var approach = queue.remove();
+        for (var approach : queue) {
             var hold = bookings.get(approach.number());
             if (approach.number() < 0 && hold == null) {
                 continue;
@@ -106,13 +94,15 @@ public final class GateForecast {
                 states.replace(bookedSpot, SpotStatus.BOOKED, SpotStatus.AVAILABLE);
                 bookedPlates.remove(hold.plate());
             }
-            var request = arrivals.generate(connection, runId, seed, approach.number(), approach.at(),
-                    booked ? hold.plate() : null);
+            long estimate = Math.max(clock, approach.at());
+            var planned = ArrivalPlan.read(connection, arrivals, runId, approach.number(), estimate);
+            if (planned == null) continue;
+            var request = planned.request();
             String plate = request.driver().plate();
             boolean eligible = !projectedPlates.contains(plate) && (booked || !bookedPlates.contains(plate))
                     && SimulationRunner.rejectionReason(connection, runId, request) == null;
-            var suggested = eligible ? allocator.recommend(request, approach.at(), states, bookedSpot) : null;
-            Long atBay = suggested == null ? null : approach.at() + request.parkDelay() + suggested.trafficDelay();
+            var suggested = eligible ? allocator.recommend(request, estimate, states, bookedSpot) : null;
+            Long atBay = suggested == null ? null : estimate + request.parkDelay() + suggested.trafficDelay();
             String bay = suggested == null ? bookedSpot : suggested.spotId();
             String zone = bay == null ? null : spotZones.get(bay);
             String terminal = request.flight().terminalId();
@@ -125,12 +115,6 @@ public final class GateForecast {
                 if (request.flight().departure()) {
                     addWalk(walks, approach.number(), clock, until, bay, terminal,
                             request.flight().number(), atBay);
-                }
-            }
-            if (approach.number() > 0 && ++ordinary < VEHICLE_LIMIT) {
-                long next = approach.at() + request.nextArrivalDelay();
-                if (next <= Math.min(end, until)) {
-                    queue.add(new Approach(next, approach.number() + 1));
                 }
             }
         }
@@ -191,8 +175,6 @@ public final class GateForecast {
         return new Snapshot(clock, vehicles, walks.stream().sorted(Comparator.comparingLong(Walk::at)
                 .thenComparingLong(Walk::number)).limit(WALK_LIMIT).toList());
     }
-
-    private record Approach(long at, long number) { }
 
     public record Snapshot(Long clock, List<Vehicle> vehicles, List<Walk> walks) {
         public static final Snapshot EMPTY = new Snapshot(null, List.of(), List.of());

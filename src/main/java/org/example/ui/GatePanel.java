@@ -60,7 +60,7 @@ final class GatePanel extends VBox {
         getChildren().add(heading);
 
         tableStyle(vehicles, "gate-vehicles", vehicleEmpty);
-        addColumn(vehicles, "ETA (UTC)", 95, v -> time(v.at()));
+        addColumn(vehicles, "Planned (UTC)", 95, v -> time(v.at()));
         addColumn(vehicles, "Plate", 105, Vehicle::plate);
         addColumn(vehicles, "Entry gate", 75, Vehicle::gate);
         addColumn(vehicles, "Suggested bay", 135, v -> v.bay() == null ? "—" : "Zone " + v.zone() + " · " + v.bay());

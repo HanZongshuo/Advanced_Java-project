@@ -27,6 +27,8 @@ import org.example.model.ParkingZone;
 import org.example.model.Terminal;
 import org.example.model.Vehicle;
 import org.example.simulation.GateForecast;
+import org.example.simulation.ScenarioSettings;
+import org.example.simulation.ScenarioStore;
 import org.example.simulation.SimulationRunner;
 
 /** Stores one airport layout and its mutable parking state in a MySQL database. */
@@ -67,9 +69,14 @@ public final class MysqlAirportRepository {
     }
 
     public SimulationRunner.Playback openPlayback(AirportConfiguration airport) throws IOException, SQLException {
+        return openPlayback(airport, false);
+    }
+
+    public SimulationRunner.Playback openPlayback(AirportConfiguration airport, boolean newRun)
+            throws IOException, SQLException {
         Connection connection = openConnection();
         try {
-            return new SimulationRunner().open(connection, airport);
+            return new SimulationRunner().open(connection, airport, newRun);
         } catch (IOException | SQLException | RuntimeException error) {
             try {
                 connection.close();
@@ -81,13 +88,35 @@ public final class MysqlAirportRepository {
     }
 
     public SimulationView readSimulationView(String airportId, Long replayAt) throws SQLException {
+        return readSimulationView(airportId, replayAt, null);
+    }
+
+    public SimulationView readSimulationView(String airportId, Long replayAt, Long replayRun) throws SQLException {
         try (Connection connection = openConnection()) {
             connection.setReadOnly(true);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             connection.setAutoCommit(false);
-            SimulationView view = SimulationView.read(connection, airportId, replayAt);
+            SimulationView view = SimulationView.read(connection, airportId, replayAt, replayRun);
             connection.commit();
             return view;
+        }
+    }
+
+    public ScenarioSettings readScenarioDraft(AirportConfiguration airport) throws IOException, SQLException {
+        try (Connection connection = openConnection()) {
+            return ScenarioStore.draft(connection, airport);
+        }
+    }
+
+    public void saveScenarioDraft(AirportConfiguration airport, ScenarioSettings settings) throws IOException, SQLException {
+        try (Connection connection = openConnection()) {
+            ScenarioStore.saveDraft(connection, airport, settings);
+        }
+    }
+
+    public List<Long> simulationRuns(String airportId) throws SQLException {
+        try (Connection connection = openConnection()) {
+            return ScenarioStore.runs(connection, airportId);
         }
     }
 
