@@ -1,0 +1,5 @@
+.maintenance-panel .maintenance-card { -fx-padding: 16; -fx-background-color: white; -fx-border-color: #dce5e7; -fx-border-radius: 9; -fx-background-radius: 9; }
+.maintenance-panel .maintenance-title { -fx-font-size: 19px; -fx-font-weight: bold; -fx-text-fill: #165e64; }
+.maintenance-panel .maintenance-summary { -fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #24576b; }
+.maintenance-panel .table-row-cell { -fx-cell-size: 52px; }
+.maintenance-panel .text-area { -fx-font-size: 12px; }

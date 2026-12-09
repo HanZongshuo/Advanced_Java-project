@@ -1,0 +1,3 @@
+.security-summary { -fx-font-weight: bold; -fx-text-fill: #155e63; }
+.security-selection { -fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: #155e63; }
+.security-card { -fx-padding: 16px; -fx-background-color: white; }

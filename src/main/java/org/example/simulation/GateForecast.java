@@ -107,15 +107,17 @@ public final class GateForecast {
             boolean eligible = (booked || !bookedPlates.contains(plate))
                     && SimulationRunner.rejectionReason(connection, runId, request) == null;
             var closed = LaneClosures.closedAt(closures, estimate);
-            var suggested = project(adjusted, allocator, request, estimate, bookedSpot, eligible, closed);
+            boolean accessibleAuthorized=org.example.security.AccessibilityService.authorized(connection,runId,request.driver().id(),plate,estimate);
+            var suggested = project(adjusted, allocator, request, estimate, bookedSpot, eligible, closed,accessibleAuthorized);
             var baseline = original == adjusted ? suggested
-                    : project(original, allocator, request, estimate, bookedSpot, eligible, Set.of());
+                    : project(original, allocator, request, estimate, bookedSpot, eligible, Set.of(),accessibleAuthorized);
             Long atBay = suggested == null ? null : estimate + request.parkDelay() + suggested.trafficDelay();
             String bay = suggested == null ? null : suggested.spotId();
             String previousBay = baseline == null ? null : baseline.spotId();
             Bay previous = previousBay != null && !Objects.equals(previousBay, bay)
                     ? new Bay(spotZones.get(previousBay), previousBay) : null;
-            if (bay == null && previous == null && booked && !allocator.isClosed(bookedSpot, closed)) bay = bookedSpot;
+            if (bay == null && previous == null && booked && adjusted.states().get(bookedSpot) != SpotStatus.UNAVAILABLE
+                    && !allocator.isClosed(bookedSpot, closed)) bay = bookedSpot;
             String zone = bay == null ? null : spotZones.get(bay);
             String terminal = request.flight().terminalId();
             Status status = suggested == null ? Status.RECHECK : previous != null ? Status.REROUTED
@@ -133,10 +135,11 @@ public final class GateForecast {
     }
 
     private static SpotAllocator.Recommendation project(Projection projection, SpotAllocator allocator,
-            ArrivalSimulator.Request request, long at, String bookedSpot, boolean eligible, Set<String> closed) {
+            ArrivalSimulator.Request request, long at, String bookedSpot, boolean eligible, Set<String> closed,boolean accessibleAuthorized) {
         String plate = request.driver().plate();
         if (!eligible || projection.plates().contains(plate)) return null;
-        var suggestion = allocator.recommend(request, at, projection.states(), bookedSpot, closed);
+        if (bookedSpot != null && projection.states().get(bookedSpot) == SpotStatus.UNAVAILABLE) bookedSpot = null;
+        var suggestion = allocator.recommend(request, at, projection.states(), bookedSpot, closed,accessibleAuthorized);
         if (suggestion != null) {
             projection.states().put(suggestion.spotId(), SpotStatus.PENDING);
             projection.plates().add(plate);

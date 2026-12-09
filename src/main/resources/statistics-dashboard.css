@@ -1,0 +1,8 @@
+.statistics-panel .statistics-card { -fx-background-color: white; -fx-border-color: #dce5e7; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 12; }
+.statistics-panel .statistics-value { -fx-font-size: 22px; -fx-font-weight: bold; -fx-text-fill: #146358; }
+.statistics-panel .statistics-snapshot { -fx-font-weight: bold; -fx-text-fill: #254f64; }
+.statistics-panel .statistics-feedback { -fx-font-size: 11px; -fx-text-fill: #596974; }
+.statistics-panel .chart { -fx-background-color: white; -fx-padding: 5; }
+.statistics-panel .chart-series-line { -fx-stroke: #168475; -fx-stroke-width: 2.5; }
+.statistics-panel .default-color0.chart-bar { -fx-bar-fill: #2470b3; }
+.statistics-panel .table-row-cell { -fx-cell-size: 34px; }

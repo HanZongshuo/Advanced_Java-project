@@ -84,7 +84,19 @@ public final class AirportDashboard {
     private boolean updatingReplayRuns;
     private final GateForecast gateForecast;
     private final ToggleButton billingTab = new ToggleButton("Bills");
-    private final BillingPanel billingPanel = new BillingPanel(() -> request(Request.REFRESH));
+    private final BillingPanel billingPanel = new BillingPanel(() -> request(Request.REFRESH),
+            org.example.settlement.AirportExitIntegration.enabled() ? this::openSettlement : null);
+    private Stage paymentStage;
+    private final ToggleButton statisticsTab = new ToggleButton("Statistics");
+    private final org.example.statistics.ui.StatisticsPanel statisticsPanel;
+    private final ToggleButton maintenanceTab = new ToggleButton("Maintenance");
+    private final org.example.maintenance.MaintenanceService maintenanceService;
+    private final org.example.maintenance.ui.MaintenancePanel maintenancePanel;
+    private List<org.example.maintenance.Maintenance.Bay> maintenanceAlerts = List.of();
+    private final ToggleButton securityTab = new ToggleButton("Security");
+    private final org.example.security.SecurityService securityService;
+    private final org.example.security.ui.SecurityPanel securityPanel;
+    private List<org.example.security.SecurityOperations.Notice> securityUpdates = List.of();
     private final Label overall = new Label();
     private final ProgressBar overallProgress = new ProgressBar(0);
     private final Label overviewCounts = new Label();
@@ -153,6 +165,14 @@ public final class AirportDashboard {
     AirportDashboard(AirportConfiguration airport, MysqlAirportRepository repository) {
         this.airport = airport;
         this.repository = repository;
+        statisticsPanel = new org.example.statistics.ui.StatisticsPanel(
+                new org.example.statistics.StatisticsService(repository::openConnection, airport.airportId()));
+        maintenanceService = new org.example.maintenance.MaintenanceService(repository::openConnection, airport.airportId(),
+                org.example.maintenance.DeviceGateway.simulated());
+        maintenancePanel = new org.example.maintenance.ui.MaintenancePanel(maintenanceService, List.copyOf(airport.zones().keySet()), () -> request(Request.REFRESH));
+        securityService = new org.example.security.SecurityService(repository::openConnection, airport.airportId());
+        securityPanel = new org.example.security.ui.SecurityPanel(securityService,
+                new org.example.security.AccessibilityService(repository::openConnection,airport.airportId()), () -> request(Request.REFRESH));
         gateForecast = new GateForecast(airport);
         gatePanel = new GatePanel(airport, () -> request(Request.REFRESH));
         scenarioPanel = new ScenarioPanel(airport, this::saveScenario);
@@ -188,7 +208,7 @@ public final class AirportDashboard {
         var scene = new Scene(root, 1440, 900);
         scene.getStylesheets().add(Objects.requireNonNull(
                 AirportDashboard.class.getResource("/parking-dashboard.css")).toExternalForm());
-        stage.setTitle(airport.airportId() + " Parking");
+        stage.setTitle(airport.airportId() + " Parking" + (org.example.settlement.AirportExitIntegration.enabled() ? " — LOCAL INTEGRATION COPY" : ""));
         stage.setMinWidth(1000);
         stage.setMinHeight(680);
         stage.setScene(scene);
@@ -232,7 +252,7 @@ public final class AirportDashboard {
         gateTab.setGraphic(gateIcon);
         billingTab.setId("billing-tab");
         var toggles = new ToggleGroup();
-        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, gateTab, billingTab, settingsTab)) {
+        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, gateTab, billingTab, statisticsTab, maintenanceTab, securityTab, settingsTab)) {
             tab.setToggleGroup(toggles);
             tab.getStyleClass().add("nav-tab");
         }
@@ -241,10 +261,17 @@ public final class AirportDashboard {
         replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
         gateTab.setOnAction(event -> showScreen(Screen.GATE));
         billingTab.setOnAction(event -> showScreen(Screen.BILLS));
+        statisticsTab.setId("statistics-tab");
+        statisticsTab.setOnAction(event -> showScreen(Screen.STATISTICS));
+        maintenanceTab.setId("maintenance-tab");
+        maintenanceTab.setOnAction(event -> showScreen(Screen.MAINTENANCE));
+        securityTab.setId("security-tab");
+        securityTab.setDisable(!org.example.security.SecuritySchema.enabled());
+        securityTab.setOnAction(event -> showScreen(Screen.SECURITY));
 
         settingsTab.setId("scenario-tab");
         settingsTab.setOnAction(event -> showScreen(Screen.SETTINGS));
-        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, gateTab, billingTab, settingsTab);
+        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, gateTab, billingTab, statisticsTab, maintenanceTab, securityTab, settingsTab);
         return bar;
     }
 
@@ -419,7 +446,7 @@ public final class AirportDashboard {
 
     private void showScreen(Screen next) {
         boolean modeChange = (screen == Screen.REPLAY) != (next == Screen.REPLAY);
-        if (modeChange || next == Screen.SETTINGS) {
+        if (modeChange || next == Screen.SETTINGS || next == Screen.STATISTICS || next == Screen.MAINTENANCE || next == Screen.SECURITY) {
             playing = false;
             virtualFraction = 0;
             replayAt = next == Screen.REPLAY ? view.liveAt() : null;
@@ -436,6 +463,9 @@ public final class AirportDashboard {
             case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
             case GATE -> { gateTab.setSelected(true); page.setCenter(gatePanel); }
             case BILLS -> { billingTab.setSelected(true); page.setCenter(billingPanel); }
+            case STATISTICS -> { statisticsTab.setSelected(true); page.setCenter(statisticsPanel); statisticsPanel.onShown(); }
+            case MAINTENANCE -> { maintenanceTab.setSelected(true); page.setCenter(maintenancePanel); maintenancePanel.refresh(); }
+            case SECURITY -> { securityTab.setSelected(true); page.setCenter(securityPanel); securityPanel.refresh(); }
             case SETTINGS -> { settingsTab.setSelected(true); page.setCenter(scenarioPanel); }
         }
         if (modeChange || next == Screen.BILLS || next == Screen.GATE || next == Screen.SETTINGS) {
@@ -539,6 +569,8 @@ public final class AirportDashboard {
             GateForecast.Snapshot nextGate = null;
             ScenarioSettings nextDraft = null;
             List<Long> runs = List.of();
+            List<org.example.maintenance.Maintenance.Bay> deviceAlerts = List.of();
+            List<org.example.security.SecurityOperations.Notice> patrolUpdates = List.of();
             String failure = null;
             try {
                 if (live && (operation.seconds() > 0 || operation.step())) {
@@ -564,6 +596,10 @@ public final class AirportDashboard {
                 if (gateMinutes > 0) {
                     nextGate = repository.readGateView(gateForecast, gateMinutes);
                 }
+                if (live && nextView.liveAt() != null && org.example.maintenance.MaintenanceSchema.enabled())
+                    deviceAlerts = maintenanceService.page("", "", "CLOSED", 0, 8).bays();
+                if (live && nextView.liveAt() != null && org.example.security.SecuritySchema.enabled())
+                    patrolUpdates = securityService.notices();
             } catch (Exception error) {
                 failure = error.getMessage() == null ? error.toString() : error.getMessage();
                 closePlayback();
@@ -574,6 +610,8 @@ public final class AirportDashboard {
             GateForecast.Snapshot gateResult = nextGate;
             ScenarioSettings draftResult = nextDraft;
             List<Long> replayResult = runs;
+            var deviceResult = deviceAlerts;
+            var patrolResult = patrolUpdates;
             Platform.runLater(() -> {
                 if (!live && screen == Screen.REPLAY && message == null && !closed
                         && Objects.equals(replayRun, replayRuns.getValue())) {
@@ -584,7 +622,13 @@ public final class AirportDashboard {
                     updatingReplayRuns = false;
                 }
                 if (draftResult != null && !closed && !scenarioPanel.loaded()) scenarioPanel.load(draftResult);
+                if (!closed && message == null && live) maintenanceAlerts = deviceResult;
+                if (!closed && message == null && live) securityUpdates = patrolResult;
                 completed(live, target, completed, message);
+                if (!closed && message == null && screen == Screen.MAINTENANCE && completed != null && completed.liveAt() != null)
+                    maintenancePanel.refreshAt(completed.liveAt());
+                if (!closed && message == null && screen == Screen.SECURITY && completed != null && completed.liveAt() != null)
+                    securityPanel.refreshAt(completed.liveAt());
                 if (!closed && message == null && screen == Screen.BILLS && billingResult != null) {
                     billingPanel.update(billingResult);
                 }
@@ -691,9 +735,14 @@ public final class AirportDashboard {
             categories.getChildren().add(new VBox(4, title, progress));
         }
         renderSecurity();
-        var device = new HBox(8, new Label("Device failure"), stretch(), new Label("Pending rules"));
-        device.getStyleClass().add("notification");
-        alerts.getChildren().setAll(device);
+        alerts.getChildren().clear();
+        if (maintenanceAlerts.isEmpty()) alerts.getChildren().add(new Label("Devices · No active maintenance alerts"));
+        for (var bay : maintenanceAlerts) {
+            var label = new Label(bay.spot() + " · " + bay.access() + "\n" + bay.message());
+            label.setWrapText(true);
+            label.getStyleClass().add(!bay.cameraOk() || !bay.sensorOk() ? "alert-restricted" : "alert-warning");
+            alerts.getChildren().add(label);
+        }
         boolean found = false;
         for (var entry : zones.entrySet()) {
             var count = entry.getValue();
@@ -717,6 +766,13 @@ public final class AirportDashboard {
 
     private void renderSecurity() {
         securityFeed.getChildren().clear();
+        for (var notice : securityUpdates) {
+            if (securityRecipient.getValue() == null || !notice.recipient().equals(securityRecipient.getValue().name())) continue;
+            var open = new Button("Case #" + notice.caseId() + " · " + notice.type().replace('_', ' ') + " · " + notice.state());
+            open.setWrapText(true); open.setMaxWidth(Double.MAX_VALUE); open.setOnAction(event -> { securityPanel.openCase(notice.caseId()); showScreen(Screen.SECURITY); });
+            var detail = new Label(notice.spot() + " · " + notice.actor() + "\n" + notice.message() + "\n" + CLOCK.format(Instant.ofEpochSecond(notice.at())));
+            detail.setWrapText(true); detail.getStyleClass().add("muted"); securityFeed.getChildren().add(new VBox(3, open, detail));
+        }
         for (var notice : view.security().notices()) {
             if (notice.recipient() != securityRecipient.getValue()) {
                 continue;
@@ -1043,10 +1099,23 @@ public final class AirportDashboard {
 
     private void close() {
         closed = true;
+        if (paymentStage != null) paymentStage.close();
+        statisticsPanel.close();
+        maintenancePanel.close();
+        securityPanel.close();
         polling.stop();
         pulse.stop();
         worker.execute(this::closePlayback);
         worker.shutdown();
+    }
+
+    private void openSettlement(org.example.billing.Invoice invoice) {
+        if (replayAt != null) { issue.setText("Return to live mode before opening payment."); return; }
+        playing = false; play.setText("Play");
+        if (paymentStage != null) paymentStage.close();
+        paymentStage = org.example.settlement.ui.SettlementApp.openPayment(root.getScene().getWindow(),
+                repository::openConnection, airport.airportId(), invoice.context().sessionId(), () -> request(Request.REFRESH));
+        paymentStage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> request(Request.REFRESH));
     }
 
     private void closePlayback() {
@@ -1167,7 +1236,7 @@ public final class AirportDashboard {
             return assignment.plate() + "   ·   " + spotId + "   ·   " + statusText(assignment.status());
         }
     }
-    private enum Screen { OVERVIEW, ZONE, REPLAY, GATE, BILLS, SETTINGS }
+    private enum Screen { OVERVIEW, ZONE, REPLAY, GATE, BILLS, STATISTICS, MAINTENANCE, SECURITY, SETTINGS }
     private enum Category {
         STANDARD("Standard cars"), MOTORCYCLE("Motorcycles"), AIRPORT("Airport staff"),
         AIRLINE("Airline staff"), COMMERCIAL("Commercial"), LONG_TERM("Long-term");

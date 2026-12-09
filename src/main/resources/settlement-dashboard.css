@@ -1,0 +1,26 @@
+.root { -fx-font-family: "System"; -fx-font-size: 13px; -fx-background-color: #f3f6fb; }
+.label { -fx-text-fill: #182c46; }
+.heading { -fx-font-size: 27px; -fx-font-weight: bold; }
+.section { -fx-font-size: 17px; -fx-font-weight: bold; }
+.muted { -fx-text-fill: #58708b; -fx-font-size: 12px; }
+.notice { -fx-background-color: #fff2d4; -fx-padding: 9 13; -fx-background-radius: 7; -fx-text-fill: #73510b; }
+.card { -fx-background-color: white; -fx-padding: 18; -fx-background-radius: 12; -fx-border-color: #dce5ef; -fx-border-radius: 12; }
+.balance { -fx-font-size: 25px; -fx-font-weight: bold; -fx-text-fill: #176c4b; }
+.gate-state { -fx-background-color: #e6eefc; -fx-background-radius: 8; -fx-padding: 10; -fx-font-weight: bold; -fx-text-fill: #1d4f99; }
+.button, .choice-box, .text-field { -fx-background-color: #f8fafc; -fx-border-color: #c8d5e5; -fx-background-radius: 6; -fx-border-radius: 6; }
+.button { -fx-padding: 9 12; -fx-font-weight: bold; -fx-cursor: hand; }
+.button:hover { -fx-background-color: #e4edff; }
+.primary { -fx-background-color: #2458dc; -fx-text-fill: white; -fx-border-color: #2458dc; }
+.text-field { -fx-padding: 8; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; }
+.table-view { -fx-background-color: white; -fx-border-color: #dce5ef; }
+.table-view .column-header, .table-view .filler { -fx-background-color: #eaf0f8; -fx-size: 36px; }
+.table-row-cell { -fx-cell-size: 62px; -fx-background-color: white; }
+.table-row-cell:odd { -fx-background-color: #f8fafc; }
+.table-row-cell:selected { -fx-background-color: #deebff; }
+.table-cell { -fx-text-fill: #182c46; -fx-alignment: center-left; -fx-border-color: transparent; -fx-padding: 7; }
+.records-summary { -fx-font-size: 15px; -fx-font-weight: bold; -fx-background-color: #e6f3ee; -fx-padding: 12; -fx-background-radius: 8; }
+.records-table .table-row-cell { -fx-cell-size: 58px; }
+.tab-pane .tab { -fx-padding: 8 18; }
+.tab-pane .tab:selected { -fx-background-color: #deebff; }
+.split-pane { -fx-background-color: transparent; -fx-padding: 0; }

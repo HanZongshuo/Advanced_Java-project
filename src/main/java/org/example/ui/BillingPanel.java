@@ -43,14 +43,20 @@ final class BillingPanel extends BorderPane {
     private final Button previous = new Button("Previous"), next = new Button("Next");
     private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
     private final Runnable refresh;
+    private final java.util.function.Consumer<Invoice> settlement;
     private int page;
 
     BillingPanel(Runnable refresh) {
+        this(refresh, null);
+    }
+
+    BillingPanel(Runnable refresh, java.util.function.Consumer<Invoice> settlement) {
         this.refresh = refresh;
+        this.settlement = settlement;
         setPadding(new Insets(18, 24, 18, 24));
         var title = label("Parking bills", "section-title");
         var note = label("Invoices are issued when vehicles leave their spaces · Fees use actual parking time · Use Play / Step to continue", "muted");
-        var metrics = new HBox(12, metric("Matching invoices", count), metric("Parking fees (not collected)", amount),
+        var metrics = new HBox(12, metric("Matching invoices", count), metric("Billed parking fees", amount),
                 metric("Discounts / plan coverage", concessions), metric("Review required", review));
         metrics.getChildren().forEach(node -> HBox.setHgrow(node, Priority.ALWAYS));
         search.setPromptText("Search plate; use #ID for an exact invoice match"); search.setId("billing-search");
@@ -76,7 +82,7 @@ final class BillingPanel extends BorderPane {
         column("User", 110, invoice -> category(invoice.context().category()));
         column("Parking duration", 120, invoice -> duration(invoice.context().billableSeconds()));
         column("Parking fee", 110, invoice -> money(invoice.currency(), invoice.quote().parkingAmount()));
-        column("Settlement", 145, invoice -> route(invoice.quote().settlementRoute()));
+        column("Settlement route", 145, invoice -> route(invoice.quote().settlementRoute()));
         column("Issued (UTC)", 115, invoice -> time(invoice.issuedAt()));
         table.getSelectionModel().selectedItemProperty().addListener((obs, old, selected) -> showDetails(selected));
         var pager = new HBox(12, previous, pageLabel, next); pager.setAlignment(Pos.CENTER_RIGHT);
@@ -90,7 +96,9 @@ final class BillingPanel extends BorderPane {
         detailScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         setCenter(new HBox(16, list, detailScroll)); showDetails(null);
         snapshot.getStyleClass().add("caption"); snapshot.setWrapText(true);
-        var footer = new VBox(4, snapshot, label("Demo rates · Payments, direct debits and monthly billing have not been processed. Amounts under review are excluded from parking fee totals.", "caption"));
+        var footer = new VBox(4, snapshot, label(settlement == null
+                ? "Demo rates · Payments, direct debits and monthly billing have not been processed. Amounts under review are excluded from parking fee totals."
+                : "LOCAL INTEGRATION COPY · Select an invoice and open payment / exit. Parking fee totals are billed amounts; receipts and collections are shown in the payment window.", "caption"));
         footer.setPadding(new Insets(12, 0, 0, 0)); setBottom(footer);
         debounce.setOnFinished(event -> { page = 0; refresh.run(); });
         search.textProperty().addListener((obs, old, value) -> debounce.playFromStart());
@@ -134,6 +142,10 @@ final class BillingPanel extends BorderPane {
         if (invoice == null) { details.getChildren().add(label("Select an invoice to view its fee breakdown.", "muted")); return; }
         var context = invoice.context(); var quote = invoice.quote();
         details.getChildren().add(label("#" + context.sessionId() + " · " + context.plate(), "billing-detail-title"));
+        if (settlement != null) {
+            var open = new Button("Open payment / exit"); open.setId("open-settlement");
+            open.setOnAction(event -> settlement.accept(invoice)); details.getChildren().add(open);
+        }
         details.getChildren().add(label(money(invoice.currency(), quote.parkingAmount()), "billing-amount"));
         details.getChildren().add(label(route(quote.settlementRoute()), "mode-tag"));
         detail("User category", category(context.category()));
@@ -195,8 +207,8 @@ final class BillingPanel extends BorderPane {
 
     private static String route(SettlementRoute route) {
         return switch (route) {
-            case DIGITAL_PAYMENT -> "Digital payment due"; case AUTOMATIC_DEBIT -> "Direct debit pending";
-            case MONTHLY_ACCOUNT -> "Monthly billing pending"; case SUBSCRIPTION_COVERED -> "Subscription covered";
+            case DIGITAL_PAYMENT -> "Digital payment"; case AUTOMATIC_DEBIT -> "Subscription debit";
+            case MONTHLY_ACCOUNT -> "Monthly account"; case SUBSCRIPTION_COVERED -> "Subscription covered";
             case REVIEW_REQUIRED -> "Review required";
         };
     }

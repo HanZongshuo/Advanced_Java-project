@@ -45,6 +45,7 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         security.activeSpots().forEach((spot, violation) -> states.put(spot,
                 violation.type() == ParkingViolation.UNAUTHORIZED_PARKING ? SpotStatus.UNAUTHORIZED : SpotStatus.OVERTIME));
         var closures = LaneClosures.active(connection, run.id(), shown);
+        if (replayAt != null || replayRun != null) org.example.maintenance.MaintenanceService.project(connection, run.id(), shown, states);
         return new SimulationView(run.startAt(), run.liveAt(), shown, run.pending() || !closures.isEmpty(), Map.copyOf(states),
                 Map.copyOf(assignments), readEvents(connection, run.id(), shown), readExitFlow(connection, run.id(), shown),
                 readSpaceRejections(connection, run.id(), shown), bookings, security, closures);
@@ -58,6 +59,10 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                 OR EXISTS(SELECT 1 FROM parking_simulation.sim_compliance_event c
                           WHERE c.run_id = r.run_id AND NOT c.processed)
                 """ : "";
+        if (hasTable(connection, "maintenance_fault_event"))
+            pendingChecks += " OR EXISTS(SELECT 1 FROM parking_simulation.maintenance_fault_event d WHERE d.run_id=r.run_id AND NOT d.processed AND NOT d.cancelled)";
+        if (hasTable(connection, "settlement_auto_job"))
+            pendingChecks += " OR EXISTS(SELECT 1 FROM parking_simulation.settlement_auto_job a WHERE a.run_id=r.run_id AND a.state IN ('PENDING','RETRY'))";
         try (var query = connection.prepareStatement("""
                 SELECT r.run_id, r.virtual_at,
                        (SELECT MIN(e.executes_at) FROM parking_simulation.sim_event e
@@ -112,8 +117,15 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
     private static Map<String, Assignment> readAssignments(Connection connection, long runId, long time)
             throws SQLException {
         var assignments = new HashMap<String, Assignment>();
+        boolean maintenance = hasTable(connection, "maintenance_operation");
+        String historicalSpot = maintenance ? """
+                COALESCE((SELECT o.spot_id FROM parking_simulation.maintenance_operation o
+                          WHERE o.run_id=s.run_id AND o.session_id=s.session_id
+                            AND o.operation_kind='REROUTE' AND o.result='REROUTED' AND o.virtual_at>?
+                          ORDER BY o.virtual_at,o.sequence_no LIMIT 1),s.spot_id)
+                """ : "s.spot_id";
         try (var query = connection.prepareStatement("""
-                SELECT s.spot_id, s.plate, s.user_category, s.vehicle_type, s.terminal_id,
+                SELECT %s AS spot_id, s.plate, s.user_category, s.vehicle_type, s.terminal_id,
                        f.flight_number, f.direction, f.scheduled_at, s.subscription_number, s.subscription_valid,
                        s.parked_at, e.executes_at, s.charging_required, s.accessible_required, s.electric, s.user_id
                 FROM parking_simulation.sim_session s
@@ -122,10 +134,12 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                     AND e.event_type = 'PARK' AND e.reference_number = s.arrival_number
                 WHERE s.run_id = ? AND s.spot_id IS NOT NULL AND s.arrived_at <= ?
                     AND (s.left_spot_at IS NULL OR s.left_spot_at > ?)
-                """)) {
-            query.setLong(1, runId);
-            query.setLong(2, time);
-            query.setLong(3, time);
+                """.formatted(historicalSpot))) {
+            int parameter = 1;
+            if (maintenance) query.setLong(parameter++, time);
+            query.setLong(parameter++, runId);
+            query.setLong(parameter++, time);
+            query.setLong(parameter, time);
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
                     Long parkedAt = rows.getObject("parked_at", Long.class);
@@ -168,18 +182,23 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
 
     private static ExitFlow readExitFlow(Connection connection, long runId, long time) throws SQLException {
         List<Departure> enRoute = new ArrayList<>();
+        boolean gateLog = hasTable(connection, "settlement_airport_gate");
         try (var query = connection.prepareStatement("""
-                SELECT s.plate, s.spot_id, s.left_spot_at, e.executes_at
+                SELECT s.plate, s.spot_id, s.left_spot_at, %s
                 FROM parking_simulation.sim_session s
                 JOIN parking_simulation.sim_event e ON e.run_id = s.run_id AND e.event_type = 'EXIT'
                     AND e.reference_number = s.arrival_number
+                %s
                 WHERE s.run_id = ? AND s.left_spot_at <= ?
                     AND (s.exited_at IS NULL OR s.exited_at > ?)
                 ORDER BY e.executes_at, e.event_id
-                """)) {
-            query.setLong(1, runId);
-            query.setLong(2, time);
-            query.setLong(3, time);
+                """.formatted(gateLog ? "COALESCE(g.arrived_at,e.executes_at)" : "e.executes_at",
+                        gateLog ? "LEFT JOIN parking_simulation.settlement_airport_gate g ON g.session_id=s.session_id AND g.arrived_at<=?" : ""))) {
+            int parameter = 1;
+            if (gateLog) query.setLong(parameter++, time);
+            query.setLong(parameter++, runId);
+            query.setLong(parameter++, time);
+            query.setLong(parameter, time);
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
                     enRoute.add(new Departure(rows.getString(1), rows.getString(2), rows.getLong(3), rows.getLong(4)));

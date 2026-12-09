@@ -30,6 +30,11 @@ final class SpotAllocator {
 
     Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
             String bookedSpot, Set<String> closedLanes) {
+        return recommend(request,time,states,bookedSpot,closedLanes,true);
+    }
+
+    Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
+            String bookedSpot, Set<String> closedLanes,boolean accessibleAuthorized) {
         if (isClosed(bookedSpot, closedLanes)) bookedSpot = null;
         Recommendation best = null;
         boolean urgent = request.flight().departure() && request.flight().scheduledAt() - time <= 3_600;
@@ -75,7 +80,7 @@ final class SpotAllocator {
                 double lessCongested = 1.0 - nearbyTraffic / (2.0 * nearbyCapacity);
                 for (String spotId : lane.spotIds()) {
                     ParkingSpot spot = airport.spots().get(spotId);
-                    if (states.get(spotId) != SpotStatus.AVAILABLE || !eligible(request, spot)
+                    if (states.get(spotId) != SpotStatus.AVAILABLE || !eligible(request, spot) || (spot.accessible() && !accessibleAuthorized)
                             || (bookedSpot != null && !bookedSpot.equals(spotId))) {
                         continue;
                     }

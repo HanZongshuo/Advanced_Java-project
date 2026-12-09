@@ -39,6 +39,10 @@ public final class SimulationRunner {
             throws IOException, SQLException {
         createSchema(connection);
         BillingSchema.initialize(connection);
+        if (org.example.security.SecuritySchema.enabled()) org.example.security.SecuritySchema.initialize(connection);
+        if (org.example.security.AccessibilitySchema.enabled()) org.example.security.AccessibilitySchema.initialize(connection);
+        if (org.example.maintenance.MaintenanceSchema.enabled()) org.example.maintenance.MaintenanceSchema.initialize(connection);
+        if (org.example.settlement.AirportExitIntegration.enabled()) org.example.settlement.SettlementSchema.initialize(connection);
         BillingService billing = new BillingService(TariffPolicy.loadDefault());
         lockLayout(connection, airport.airportId());
         if (newRun) allowMultipleRuns(connection);
@@ -53,6 +57,8 @@ public final class SimulationRunner {
             boolean created = newRun || previous == null;
             Run run = created ? createRun(connection, airport.airportId()) : previous;
             saveBaseline(connection, run.id());
+            if (created && org.example.maintenance.MaintenanceSchema.enabled())
+                org.example.maintenance.MaintenanceService.prepareRun(connection, run.id(), previous == null ? null : previous.id(), run.virtualAt());
             ScenarioSettings settings = ScenarioStore.frozen(connection, airport, run.id());
             if (settings == null) {
                 settings = created ? ScenarioStore.draft(connection, airport) : ScenarioSettings.defaults(airport);
@@ -61,6 +67,9 @@ public final class SimulationRunner {
             Reservations.seed(connection, run);
             var arrivals = new ArrivalSimulator(connection, run.id(), airport, settings);
             ArrivalPlan.initialize(connection, run, arrivals);
+            if (org.example.settlement.AutomaticSettlement.enabled())
+                org.example.settlement.AutomaticSettlement.initializeRun(connection, run.id(), run.virtualAt());
+            if (org.example.security.SecuritySchema.enabled()) org.example.security.SecurityService.sync(connection, run.id(), run.virtualAt());
             connection.commit();
             return new Playback(connection, airport, run, billing, arrivals, settings);
         } catch (IOException | SQLException | RuntimeException error) {
@@ -88,7 +97,7 @@ public final class SimulationRunner {
             this.arrivals = arrivals;
             this.settings = settings;
             allocator = new SpotAllocator(airport);
-            lifecycle = new ParkingLifecycleSimulator(billing, settings);
+            lifecycle = new ParkingLifecycleSimulator(billing, settings, airport);
         }
 
         public void closeLane(String lane, long reopensAt) throws SQLException {
@@ -117,12 +126,32 @@ public final class SimulationRunner {
             int processed = 0;
             try {
                 while (processed < maxEvents) {
+                    if (org.example.maintenance.MaintenanceSchema.enabled() || org.example.settlement.AutomaticSettlement.enabled() || org.example.security.SecuritySchema.enabled())
+                        clock = org.example.maintenance.SimulatedDeviceEvents.lockClock(connection, run.id());
                     Event event = nextEvent(connection, run.id());
+                    var fault = org.example.maintenance.MaintenanceSchema.enabled()
+                            ? org.example.maintenance.SimulatedDeviceEvents.next(connection, run.id()) : null;
+                    var collection = org.example.settlement.AutomaticSettlement.enabled()
+                            ? org.example.settlement.AutomaticSettlement.next(connection, run.id()) : null;
+                    long collectionAt = collection == null ? Long.MAX_VALUE : Math.max(clock, collection.dueAt());
+                    if (fault != null && (event == null || fault.at() <= event.at())
+                            && fault.at() <= collectionAt && (limit == null || fault.at() <= limit)) {
+                        if (fault.at() < clock) throw new SQLException("Pending device event predates the simulation clock");
+                        org.example.maintenance.MaintenanceService.processFault(connection, run.id(), fault);
+                        writeClock(connection, run.id(), fault.at()); connection.commit(); clock = fault.at(); processed++; continue;
+                    }
+                    if (collection != null && (event == null || collectionAt <= event.at())
+                            && (limit == null || collectionAt <= limit)) {
+                        org.example.settlement.AutomaticSettlement.process(connection, run.id(), collectionAt, collection.id());
+                        writeClock(connection, run.id(), collectionAt); connection.commit(); clock = collectionAt; processed++; continue;
+                    }
                     if (event == null) {
                         Long reopening = LaneClosures.nextReopening(connection, run.id(), clock);
-                        if (reopening == null) break;
+                        if (fault != null) reopening = reopening == null ? fault.at() : Math.min(reopening, fault.at());
+                        if (collection != null) reopening = reopening == null ? collectionAt : Math.min(reopening, collectionAt);
+                        if (reopening == null) { connection.commit(); break; }
                         long until = limit == null ? reopening : Math.min(limit, reopening);
-                        if (until <= clock) break;
+                        if (until <= clock) { connection.commit(); break; }
                         writeClock(connection, run.id(), until);
                         connection.commit();
                         clock = until;
@@ -135,6 +164,7 @@ public final class SimulationRunner {
                             connection.commit();
                             clock = limit;
                         }
+                        connection.commit();
                         break;
                     }
                     if (event.at() < clock) {
@@ -143,12 +173,15 @@ public final class SimulationRunner {
                     if (event.type() == EventType.ARRIVAL && postpone(connection, run, event, settings)) {
                         writeClock(connection, run.id(), event.at());
                     } else {
+                        boolean completed = true;
                         if (event.type() == EventType.ARRIVAL) {
                             arrive(connection, run, event, arrivals, allocator, settings);
                         } else {
-                            lifecycle.process(connection, run, event);
+                            completed = lifecycle.process(connection, run, event);
                         }
-                        checkpoint(connection, run.id(), event);
+                        if (org.example.security.SecuritySchema.enabled()) org.example.security.SecurityService.sync(connection, run.id(), event.at());
+                        if (completed) checkpoint(connection, run.id(), event);
+                        else writeClock(connection, run.id(), event.at());
                     }
                     connection.commit();
                     clock = event.at();
@@ -407,7 +440,7 @@ public final class SimulationRunner {
             rejection = "VEHICLE_HAS_PENDING_RESERVATION";
         }
         if (rejection == null) {
-            recommendation = reserve(connection, allocator, request, at, holds.keySet(),
+            recommendation = reserve(connection, run.id(), allocator, request, at, holds.keySet(),
                     booking == null ? null : booking.spotId(), LaneClosures.active(connection, run.id(), at).keySet());
             if (recommendation == null) {
                 rejection = "NO_ELIGIBLE_SPACE";
@@ -416,6 +449,14 @@ public final class SimulationRunner {
         saveRequest(connection, run.id(), number, at, request, recommendation, rejection);
         if (booking != null) {
             Reservations.close(connection, run.id(), booking.id(), at, recommendation != null);
+            if (org.example.maintenance.MaintenanceSchema.enabled() && recommendation != null && !recommendation.spotId().equals(booking.spotId())) {
+                try (var q = connection.prepareStatement("SELECT session_id FROM parking_simulation.sim_session WHERE run_id=? AND arrival_number=?")) {
+                    q.setLong(1, run.id()); q.setLong(2, number);
+                    try (var rows = q.executeQuery()) {
+                        if (rows.next()) org.example.maintenance.MaintenanceService.recordReroute(connection, run.id(), at, booking.spotId(), rows.getLong(1), recommendation.spotId());
+                    }
+                }
+            }
         } else {
             long next = planned.at() + request.nextArrivalDelay();
             if (next <= run.arrivalEndAt()) {
@@ -487,7 +528,7 @@ public final class SimulationRunner {
         }
     }
 
-    private static SpotAllocator.Recommendation reserve(Connection connection, SpotAllocator allocator,
+    private static SpotAllocator.Recommendation reserve(Connection connection, long run, SpotAllocator allocator,
             ArrivalSimulator.Request request, long time, Set<String> holds, String bookedSpot, Set<String> closedLanes)
             throws SQLException {
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -503,7 +544,10 @@ public final class SimulationRunner {
                     states.replace(spot, SpotStatus.AVAILABLE, SpotStatus.BOOKED);
                 }
             }
-            var recommendation = allocator.recommend(request, time, states, bookedSpot, closedLanes);
+            if (org.example.maintenance.MaintenanceSchema.enabled() && bookedSpot != null && states.get(bookedSpot) == SpotStatus.UNAVAILABLE)
+                bookedSpot = null;
+            boolean accessibleAuthorized=org.example.security.AccessibilityService.authorized(connection,run,request.driver().id(),request.driver().plate(),time);
+            var recommendation = allocator.recommend(request, time, states, bookedSpot, closedLanes,accessibleAuthorized);
             if (recommendation == null || ParkingLifecycleSimulator.changeSpot(connection, recommendation.spotId(),
                     SpotStatus.AVAILABLE, SpotStatus.PENDING)) {
                 return recommendation;
@@ -554,6 +598,20 @@ public final class SimulationRunner {
             insert.setString(23, recommendation == null ? "REJECTED" : "PENDING");
             insert.setString(24, rejection);
             insert.executeUpdate();
+        }
+    }
+
+    static void retryExit(Connection connection, Event event) throws SQLException {
+        try (var update = connection.prepareStatement("UPDATE parking_simulation.sim_event SET executes_at=? WHERE event_id=? AND NOT processed AND event_type='EXIT'")) {
+            update.setLong(1, Math.addExact(event.at(), 30)); update.setLong(2, event.id());
+            if (update.executeUpdate() != 1) throw new SQLException("Exit retry event changed");
+        }
+    }
+
+    static void deferMovement(Connection connection, Event event, long at) throws SQLException {
+        try (var update = connection.prepareStatement("UPDATE " + event.type().table() + " SET executes_at=? WHERE event_id=? AND NOT processed")) {
+            update.setLong(1, at); update.setLong(2, event.id());
+            if (update.executeUpdate() != 1) throw new SQLException("Movement event changed while rerouting");
         }
     }
 

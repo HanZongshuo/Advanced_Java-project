@@ -192,7 +192,7 @@ public final class MysqlAirportRepository {
         }
     }
 
-    private Connection openConnection() throws SQLException {
+    public Connection openConnection() throws SQLException {
         Properties settings = new Properties();
         settings.setProperty("user", user);
         settings.setProperty("password", password);
