@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.io.IOException;
@@ -22,7 +28,6 @@ import org.example.device.SimulatedEntryGate;
 import org.example.device.ParkingSpotDevice;
 import org.example.device.SimulatedParkingSpotDevice;
 
-/** Runs a bounded number of durable events using only the persisted simulation clock. */
 public final class SimulationRunner {
     private static final long SEED = 20_261_201L;
     private static final int SECONDS_PER_DAY = 86_400;

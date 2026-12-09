@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.integration;
 
 import java.io.*;
@@ -14,11 +20,9 @@ import org.example.persistence.MysqlAirportRepository;
 import org.example.settlement.demo.DemoData;
 import org.example.ui.AirportDashboard;
 
-/** Starts the teammate dashboard on a separately owned local database, with synthetic samples only. */
 public final class LocalIntegrationMain {
     private LocalIntegrationMain() { }
     public record Prepared(MysqlAirportRepository repository, AirportConfiguration airport) { }
-
     public static void main(String[] args) throws Exception {
         System.setProperty("parking.localSettlement", "true");
         String url = required("SETTLEMENT_URL"), directory = required("SETTLEMENT_DEMO_DATADIR");

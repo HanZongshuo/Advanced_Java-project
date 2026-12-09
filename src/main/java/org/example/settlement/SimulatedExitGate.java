@@ -1,10 +1,15 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.sql.SQLException;
 import org.example.settlement.Settlement.Result;
 import org.example.settlement.Settlement.Status;
 
-/** Independent simulated barrier/sensor adapter. It never intercepts or patches the legacy EXIT event. */
 public final class SimulatedExitGate {
     private final SettlementService service;
     private Result permit;

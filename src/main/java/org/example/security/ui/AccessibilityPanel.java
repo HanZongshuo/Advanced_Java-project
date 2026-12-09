@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security.ui;
 
 import static org.example.security.SecurityOperations.*;
@@ -14,7 +20,6 @@ import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 
-/** Uses the parent Security page's demonstration identity. All registry data is fictional. */
 final class AccessibilityPanel extends BorderPane implements AutoCloseable {
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     private final AccessibilityService service;

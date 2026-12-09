@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.*;
@@ -9,7 +15,6 @@ import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 
-/** Reuses the existing allocator when a driver is approaching a newly closed bay. */
 final class MaintenanceRerouting {
     private static final int REROUTE_SECONDS = 30;
     private MaintenanceRerouting() { }

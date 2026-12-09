@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.Connection;
@@ -9,7 +15,6 @@ import org.example.simulation.SimulationRunner.EventType;
 import org.example.device.ParkingSpotDevice;
 import org.example.device.SimulatedParkingSpotDevice;
 
-/** Applies the virtual sensor and exit events after a space has been reserved. */
 final class ParkingLifecycleSimulator {
     private final BillingService billing;
     private final ParkingSpotDevice spotDevice;

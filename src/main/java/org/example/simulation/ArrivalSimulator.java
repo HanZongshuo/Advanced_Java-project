@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.Connection;
@@ -15,7 +21,6 @@ import org.example.model.ParkingSpot.Dimensions;
 import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 
-/** Simulates what a gate learns from a plate read and its entry kiosk. */
 public final class ArrivalSimulator {
     private static final int CAR_EV_PERCENT = 20;
     private static final int COMMERCIAL_EV_PERCENT = 10;

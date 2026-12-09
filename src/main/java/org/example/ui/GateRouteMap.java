@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.ui;
 
 import java.util.List;
@@ -11,7 +17,6 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import org.example.model.AirportConfiguration;
 
-/** Schematic route overlay, drawn from the current airport's terminal and zone IDs. */
 final class GateRouteMap extends Region {
     private static final double WIDTH = 540;
     private static final double HEIGHT = 356;

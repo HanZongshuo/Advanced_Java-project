@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import static org.example.settlement.Settlement.*;
@@ -18,10 +24,6 @@ import org.example.billing.BillingRepository;
 import org.example.billing.FeeQuote.SettlementRoute;
 import org.example.billing.Invoice;
 
-/**
- * Owns standalone transactions or joins the local airport's event transaction.
- * Existing invoices and violations are read only; collection results and receipts are atomic.
- */
 public final class SettlementService {
     @FunctionalInterface public interface Connections { Connection open() throws SQLException; }
     private final Connections connections;

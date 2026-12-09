@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.ui;
 
 import java.util.HashMap;
@@ -14,7 +20,6 @@ import javafx.scene.text.FontWeight;
 import org.example.model.ParkingLane;
 import org.example.model.ParkingSpot.SpotStatus;
 
-/** Draws thousands of bays without allocating a JavaFX scene node for each one. */
 final class LaneCanvas extends Canvas {
     private static final int MIN_WIDTH = 320;
     private static final int BAY_WIDTH = 76;

@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.math.BigDecimal;
@@ -5,7 +11,6 @@ import java.math.RoundingMode;
 import java.util.List;
 import org.example.billing.FeeQuote.SettlementRoute;
 
-/** Value types for the additive, simulated settlement module. All times are virtual UTC seconds. */
 public final class Settlement {
     private Settlement() { }
     public static final BigDecimal ZERO = new BigDecimal("0.00");

@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement.ui;
 
 import java.math.BigDecimal;
@@ -24,7 +30,6 @@ import org.example.settlement.*;
 import org.example.settlement.Settlement.*;
 import org.example.settlement.demo.DemoData;
 
-/** Separate English experiment window; the original AirportDashboard and Main are unchanged. */
 public final class SettlementApp extends Application {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> Thread.ofPlatform().daemon().name("settlement-db").unstarted(task));

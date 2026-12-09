@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.config;
 
 import static org.example.model.ParkingSpot.SpotType.AIRLINE_STAFF_RESERVED;
@@ -23,16 +29,13 @@ import org.example.model.ParkingZone;
 import org.example.model.Terminal;
 import org.example.model.Vehicle.VehicleType;
 
-/** Builds the initial parking layout from capacities using fixed allocation and distance rules. */
 public final class AirportLayoutGenerator {
     private static final int TERMINAL_SPACING_METERS = 300;
     private static final int TERMINAL_ACCESS_METERS = 80;
     private static final int SPOT_SPACING_CM = 400;
     private static final int LANE_SPACING_CM = 1_400;
 
-    private record SpotShare(int percent, ParkingSpot.SpotType category, VehicleType vehicle,
-            boolean accessible, boolean charging) {
-    }
+    private record SpotShare(int percent, ParkingSpot.SpotType category, VehicleType vehicle, boolean accessible, boolean charging) { }
 
     private static final List<SpotShare> DISTRIBUTION = List.of(
             new SpotShare(1, GENERAL, CAR, true, true),
@@ -48,12 +51,10 @@ public final class AirportLayoutGenerator {
             new SpotShare(1, LONG_TERM, CAR, false, true),
             new SpotShare(9, LONG_TERM, CAR, false, false));
 
-    private static final List<SpotShare> PERCENTILES = DISTRIBUTION.stream()
-            .flatMap(share -> Collections.nCopies(share.percent(), share).stream()).toList();
+    private static final List<SpotShare> PERCENTILES = DISTRIBUTION.stream().flatMap(share -> Collections.nCopies(share.percent(), share).stream()).toList();
 
     public AirportConfiguration generate(AirportOverview overview) {
-        List<AirportOverview.Zone> zonePlans = overview.zones().stream()
-                .sorted(Comparator.comparing(AirportOverview.Zone::zoneId)).toList();
+        List<AirportOverview.Zone> zonePlans = overview.zones().stream().sorted(Comparator.comparing(AirportOverview.Zone::zoneId)).toList();
         Map<String, Terminal> terminals = new HashMap<>();
         List<String> terminalIds = new ArrayList<>();
         for (int index = 0; index < overview.terminalCount(); index++) {
@@ -73,8 +74,7 @@ public final class AirportLayoutGenerator {
             String zoneId = plan.zoneId();
             int copiesPerPercent = copiesPerPercent(plan);
             long zoneAnchor = terminalSpan * zoneIndex / Math.max(1, zonePlans.size() - 1);
-            int nearestTerminal = (int) ((zoneAnchor + (TERMINAL_SPACING_METERS - 1) / 2)
-                    / TERMINAL_SPACING_METERS);
+            int nearestTerminal = (int) ((zoneAnchor + (TERMINAL_SPACING_METERS - 1) / 2) / TERMINAL_SPACING_METERS);
             List<String> zoneSpots = new ArrayList<>();
             String lanePattern = zoneId + "-L%0" + numberWidth(plan.laneCount()) + "d";
             String spotNumberPattern = "%0" + numberWidth(plan.spotsPerLane()) + "d";
@@ -95,20 +95,17 @@ public final class AirportLayoutGenerator {
                 lanes.put(laneId, new ParkingLane(laneId, zoneId, laneSpots));
                 zoneSpots.addAll(laneSpots);
             }
-            zones.put(zoneId, new ParkingZone(zoneId, "Zone " + zoneId, zoneSpots,
-                    Set.of(terminalIds.get(nearestTerminal))));
+            zones.put(zoneId, new ParkingZone(zoneId, "Zone " + zoneId, zoneSpots, Set.of(terminalIds.get(nearestTerminal))));
         }
 
         AirportConfiguration.Settings settings = new AirportConfiguration.Settings(80, 90);
-        return new AirportConfiguration(overview.airportId(), overview.name(), settings, terminals,
-                zones, lanes, spots, distances);
+        return new AirportConfiguration(overview.airportId(), overview.name(), settings, terminals, zones, lanes, spots, distances);
     }
 
     private static int copiesPerPercent(AirportOverview.Zone zone) {
         long capacity = (long) zone.laneCount() * zone.spotsPerLane();
         if (capacity <= 0 || capacity > Integer.MAX_VALUE || capacity % 100 != 0) {
-            throw new IllegalArgumentException("Zone " + zone.zoneId()
-                    + " capacity must be a positive multiple of 100 to preserve the exact parking ratios");
+            throw new IllegalArgumentException("Zone " + zone.zoneId() + " capacity must be a positive multiple of 100 to preserve the exact parking ratios");
         }
         return (int) (capacity / 100);
     }
@@ -116,20 +113,16 @@ public final class AirportLayoutGenerator {
     private static int numberWidth(int count) {
         return Math.max(2, Integer.toString(count).length());
     }
-
     private static int coordinate(int index, int spacing) {
         return layoutValue((long) index * spacing + spacing / 2);
     }
-
     private static ParkingSpot createSpot(String spotId, SpotShare share, int xCm, int yCm) {
         ParkingSpot.Dimensions dimensions = switch (share.vehicle()) {
             case MOTORCYCLE -> new ParkingSpot.Dimensions(140, 260, 220);
             case COMMERCIAL -> new ParkingSpot.Dimensions(340, 750, 380);
-            case CAR -> share.accessible() ? new ParkingSpot.Dimensions(360, 550, 230)
-                    : new ParkingSpot.Dimensions(260, 530, 230);
+            case CAR -> share.accessible() ? new ParkingSpot.Dimensions(360, 550, 230) : new ParkingSpot.Dimensions(260, 530, 230);
         };
-        return new ParkingSpot(spotId, share.category(), share.vehicle(), share.accessible(),
-                share.charging(), ParkingSpot.SpotStatus.AVAILABLE, dimensions, new ParkingSpot.Position(xCm, yCm));
+        return new ParkingSpot(spotId, share.category(), share.vehicle(), share.accessible(), share.charging(), ParkingSpot.SpotStatus.AVAILABLE, dimensions, new ParkingSpot.Position(xCm, yCm));
     }
 
     private static Map<String, Integer> walkingDistances(List<String> terminalIds, long zoneAnchor, int xCm, int yCm) {

@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.math.BigDecimal;
@@ -5,7 +11,6 @@ import java.sql.*;
 import java.time.*;
 import java.util.*;
 
-/** Read-only, scoped, paginated views. A failed attempted amount is never reported as collected. */
 public final class SettlementQueries {
     public static final List<String> KINDS = List.of("DIGITAL", "AUTOMATIC", "MONTHLY", "GATE_REQUEST", "GATE_PASS");
     public static final List<String> STATUSES = Arrays.stream(Settlement.Status.values()).map(Enum::name).toList();

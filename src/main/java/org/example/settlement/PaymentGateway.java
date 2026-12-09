@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.math.BigDecimal;
@@ -5,7 +11,6 @@ import org.example.settlement.Settlement.Method;
 import org.example.settlement.Settlement.Simulation;
 import org.example.settlement.Settlement.Status;
 
-/** Replaceable payment port. The bundled implementation simulates payments without external side effects. */
 public interface PaymentGateway {
     record Request(String idempotencyKey, BigDecimal amount, String currency, Method method, Simulation simulation) { }
     record Response(Status status, String reference, String message) { }

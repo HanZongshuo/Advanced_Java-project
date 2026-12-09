@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.ui;
 
 import java.math.BigDecimal;
@@ -28,7 +34,6 @@ import org.example.billing.FeeQuote.SettlementRoute;
 import org.example.billing.Invoice;
 import org.example.model.User.UserType;
 
-/** Presentation only: reads issued invoices, never calculates, issues or settles them. */
 final class BillingPanel extends BorderPane {
     private static final int PAGE_SIZE = 50;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")

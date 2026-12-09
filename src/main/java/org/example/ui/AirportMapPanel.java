@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.ui;
 
 import java.util.LinkedHashMap;
@@ -24,7 +30,6 @@ import javafx.scene.layout.VBox;
 import org.example.model.AirportConfiguration;
 import org.example.persistence.SimulationView;
 
-/** An airport schematic derived from the currently loaded terminal and zone layout. */
 final class AirportMapPanel extends VBox {
     private static final PseudoClass SELECTED = PseudoClass.getPseudoClass("selected");
     private static final PseudoClass WARNING = PseudoClass.getPseudoClass("warning");

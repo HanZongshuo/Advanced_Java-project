@@ -1,9 +1,14 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.io.IOException;
 import java.util.Properties;
 
-/** Demonstration bank responses are replaceable; retry timing is persisted per simulation run. */
 public record AutomaticPolicy(Scenario subscription, Scenario monthly, long subscriptionRetry,
                               long monthlyRetry, int maximumFailures) {
     public enum Scenario {

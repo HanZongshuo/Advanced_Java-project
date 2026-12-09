@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.maintenance.ui;
 
 import static org.example.maintenance.Maintenance.*;
@@ -14,7 +20,6 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import org.example.maintenance.MaintenanceService;
 
-/** Device simulator controls and maintenance operations; only this local airport/run is writable. */
 public final class MaintenancePanel extends BorderPane implements AutoCloseable {
     private static final int SIZE = 50;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);

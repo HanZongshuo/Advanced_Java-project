@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement.ui;
 
 import java.time.*;
@@ -13,7 +19,6 @@ import javafx.scene.layout.*;
 import org.example.settlement.SettlementQueries;
 import org.example.settlement.SettlementQueries.*;
 
-/** Independent, read-only history/receivables screens. No payment or gate action is exposed here. */
 final class SettlementRecordsPane extends BorderPane implements AutoCloseable {
     private static final int SIZE = 25;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);

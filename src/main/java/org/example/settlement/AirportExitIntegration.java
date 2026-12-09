@@ -1,9 +1,14 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 
-/** Local-copy adapter: participates in the same transaction as the airport EXIT event. */
 public final class AirportExitIntegration {
     private AirportExitIntegration() { }
     public static boolean enabled() { return Boolean.getBoolean("parking.localSettlement"); }

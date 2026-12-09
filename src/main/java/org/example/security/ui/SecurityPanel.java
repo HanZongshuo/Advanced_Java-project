@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security.ui;
 
 import static org.example.security.SecurityOperations.*;
@@ -13,7 +19,6 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import org.example.security.SecurityService;
 
-/** English control-center/patrol workflow on the local demonstration database. */
 public final class SecurityPanel extends BorderPane implements AutoCloseable {
     private static final int SIZE=25;
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);

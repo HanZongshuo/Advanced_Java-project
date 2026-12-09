@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.persistence;
 
 import java.sql.Connection;
@@ -16,7 +22,7 @@ import org.example.model.Flight;
 import org.example.model.User;
 import org.example.model.Vehicle;
 
-/** Queries the shared user and flight data on the airport's MySQL server. */
+//Queries the shared user and flight data on the airport's MySQL server.
 public final class MysqlSimulationDataRepository {
     private final ConnectionFactory connections;
 

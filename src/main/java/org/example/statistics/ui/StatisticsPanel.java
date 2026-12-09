@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.statistics.ui;
 
 import static org.example.statistics.ParkingStatistics.*;
@@ -17,7 +23,6 @@ import javafx.scene.layout.*;
 import javafx.util.StringConverter;
 import org.example.statistics.StatisticsService;
 
-/** English desktop reports; database work is isolated from the JavaFX application thread. */
 public final class StatisticsPanel extends BorderPane implements AutoCloseable {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter TICK = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneOffset.UTC);

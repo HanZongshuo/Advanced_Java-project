@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security;
 
 import static org.example.security.SecurityOperations.*;
@@ -7,7 +13,6 @@ import java.sql.*;
 import java.util.*;
 import org.example.settlement.SettlementService.Connections;
 
-/** Security case workflow; source parking state, violations, invoices and payments are never edited. */
 public final class SecurityService {
     private final Connections connections;
     private final String airport;

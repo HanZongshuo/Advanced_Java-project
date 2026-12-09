@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.statistics;
 
 import java.math.BigDecimal;
@@ -5,7 +11,6 @@ import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
-/** Definitions shared by the read-only report, calculator and JavaFX presentation. */
 public final class ParkingStatistics {
     private ParkingStatistics() { }
     public enum OccupancyPeriod { HOUR, DAY }

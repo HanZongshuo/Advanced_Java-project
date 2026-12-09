@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.config;
 
 import java.io.IOException;
@@ -16,7 +22,6 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.helpers.DefaultHandler;
 
-/** Reads the airport overview defined in airport.xsd. */
 public final class AirportXmlLoader {
     public AirportOverview load(InputStream input) throws IOException {
         try {

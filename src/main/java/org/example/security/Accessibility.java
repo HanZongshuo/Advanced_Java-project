@@ -1,9 +1,14 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security;
 
 import java.math.BigDecimal;
 import java.util.List;
 
-/** Synthetic credentials and patrol evidence for the local course prototype. */
 public final class Accessibility {
     private Accessibility() { }
     public enum Finding { ELIGIBLE, UNAUTHORIZED, NEEDS_REVIEW }

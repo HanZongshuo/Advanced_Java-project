@@ -1,8 +1,13 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security;
 
 import java.util.List;
 
-/** Patrol workflow values. Demo identities model roles; they are not a production login system. */
 public final class SecurityOperations {
     private SecurityOperations() { }
     public enum Role { CONTROL_CENTER, MOBILE_SECURITY, SYSTEM }

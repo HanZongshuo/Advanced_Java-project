@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.Connection;
@@ -8,8 +14,6 @@ import java.util.Map;
 
 final class Reservations {
     private Reservations() { }
-
-    /** One demonstration appointment per zone, using existing customers and ordinary car spaces. */
     static void seed(Connection connection, SimulationRunner.Run run) throws SQLException {
         long firstArrival = run.virtualAt() + 300;
         if (firstArrival > run.arrivalEndAt()) {

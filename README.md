@@ -1,3 +1,8 @@
+
+需要在edit configurations里面添加VM options，-Dprism.order=sw -Dparking.localSettlement=true -Dparking.localAutomaticSettlement=true -Dparking.localAccessibility=true -Dparking.localMaintenance=true -Dparking.localSecurityOperations=true才能打开一些功能以及MySQL的配置
+
+
+
 # MIA Parking
 
 机场停车场模拟课程项目。程序根据 XML 生成机场布局，在 MySQL 中保存停车状态和虚拟事件，通过 JavaFX 展示车辆入场、分配车位、停入、驶离车位和出场的完整过程。
@@ -169,3 +174,4 @@ ALTER TABLE parking_simulation.sim_run
 - **Access denied** 时，核对运行配置里的 `MIA_DB_PASSWORD`，并确认授权账号是 `'mia_app'@'127.0.0.1'`。可用 `mysql --protocol=TCP -h 127.0.0.1 -u mia_app -p mia_parking` 单独测试。
 - **Unknown database** 时，核对 `jdbcUrl` 里的库名，并完成前面的建库步骤。
 - **模拟报缺少用户或航班数据**时，确认两条 `SOURCE` 命令已执行成功，且应用账号拥有共享库的 `SELECT` 权限。
+

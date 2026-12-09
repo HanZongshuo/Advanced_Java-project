@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.Connection;
@@ -7,7 +13,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Temporary restrictions for new assignments, measured on one run's virtual clock. */
 public final class LaneClosures {
     private LaneClosures() { }
 

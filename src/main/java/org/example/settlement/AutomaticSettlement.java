@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import static org.example.settlement.Settlement.*;
@@ -9,7 +15,6 @@ import java.time.*;
 import java.util.*;
 import org.example.billing.FeeQuote.SettlementRoute;
 
-/** Durable collection jobs, driven exclusively by the airport's committed virtual clock. */
 public final class AutomaticSettlement {
     public record Job(long id, long run, String kind, Long session, String user, String month, String currency,
                       String state, long dueAt, int attempts, int failures, long retrySeconds, int maximumFailures,

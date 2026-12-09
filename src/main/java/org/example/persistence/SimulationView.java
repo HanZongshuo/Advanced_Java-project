@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.persistence;
 
 import java.math.BigDecimal;
@@ -12,7 +18,7 @@ import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.ParkingViolation;
 import org.example.simulation.LaneClosures;
 
-/** A consistent live or historical projection of committed simulator data. */
+//A consistent live or historical projection of committed simulator data.
 public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pendingEvents,
         Map<String, SpotStatus> states, Map<String, Assignment> assignments, List<Edge> events, ExitFlow exitFlow,
         RejectionFlow rejectionFlow, Map<String, Booking> bookings, SecurityView security, Map<String, Long> laneClosures) {

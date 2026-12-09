@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.security;
 
 import static org.example.security.Accessibility.*;
@@ -9,8 +15,6 @@ import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
 import org.example.settlement.SettlementService.Connections;
-
-/** Local, fictional permit register. Patrol evidence and reviewed penalties commit with the security journal. */
 public final class AccessibilityService {
     public static final String CATEGORY="ACCESSIBILITY_CHECK";
     private final Connections connections;

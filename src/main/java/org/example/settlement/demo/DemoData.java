@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement.demo;
 
 import java.io.IOException;
@@ -14,7 +20,6 @@ import org.example.billing.TariffPolicy;
 import org.example.model.User.UserType;
 import org.example.settlement.SettlementSchema;
 
-/** Fixture writer restricted to explicitly owned, isolated demo/test servers. Never use on the airport runtime. */
 public final class DemoData {
     public static final String DATABASE = "settlement_demo", AIRPORT = "DEMO";
     public static final long START = Instant.parse("2026-12-31T23:59:50Z").getEpochSecond();

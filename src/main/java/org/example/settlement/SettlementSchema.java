@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.io.IOException;
@@ -5,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 
-/** Adds tables only. Original schemas and original Java sources are never changed. */
 public final class SettlementSchema {
     private SettlementSchema() { }
     public static void initialize(Connection connection) throws SQLException, IOException {

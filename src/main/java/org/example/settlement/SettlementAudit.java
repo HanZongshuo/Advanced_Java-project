@@ -1,9 +1,14 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 
-/** Immutable request context and batch snapshots, committed with the settlement result. */
 final class SettlementAudit {
     record Request(String method, String month, String observedPlate, String gate, String permit) { }
 

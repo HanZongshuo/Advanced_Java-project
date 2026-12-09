@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.sql.Connection;
@@ -13,7 +19,6 @@ import java.util.Set;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 
-/** Read-only projection of the real arrival schedule, using the current allocation rules and space snapshot. */
 public final class GateForecast {
     private static final int VEHICLE_LIMIT = 8;
     private static final int WALK_LIMIT = 12;

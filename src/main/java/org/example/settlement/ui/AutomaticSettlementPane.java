@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement.ui;
 
 import java.time.*;
@@ -14,7 +20,6 @@ import org.example.settlement.AutomaticPolicy.Scenario;
 import org.example.settlement.AutomaticSettlement;
 import org.example.settlement.AutomaticSettlement.Job;
 
-/** Inspect durable jobs and choose simulated bank responses; collection runs in airport virtual time. */
 final class AutomaticSettlementPane extends BorderPane implements AutoCloseable {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     private final AutomaticSettlement service;

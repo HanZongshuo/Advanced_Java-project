@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.statistics;
 
 import static org.example.statistics.ParkingStatistics.*;
@@ -5,7 +11,6 @@ import java.sql.*;
 import java.util.*;
 import org.example.settlement.SettlementService.Connections;
 
-/** Reads a single consistent airport/run snapshot. Does not create tables or write any data. */
 public final class StatisticsService {
     private final Connections connections;
     private final String airport;
