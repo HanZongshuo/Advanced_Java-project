@@ -6,10 +6,13 @@ import org.example.billing.BillingService;
 import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.ParkingViolation;
 import org.example.simulation.SimulationRunner.EventType;
+import org.example.device.ParkingSpotDevice;
+import org.example.device.SimulatedParkingSpotDevice;
 
 /** Applies the virtual sensor and exit events after a space has been reserved. */
 final class ParkingLifecycleSimulator {
     private final BillingService billing;
+    private final ParkingSpotDevice spotDevice;
     private final ScenarioSettings settings;
     private final org.example.model.AirportConfiguration airport;
 
@@ -17,13 +20,30 @@ final class ParkingLifecycleSimulator {
         this(billing, null);
     }
 
-    ParkingLifecycleSimulator(BillingService billing, ScenarioSettings settings) {
+    ParkingLifecycleSimulator(BillingService billing,
+                              ScenarioSettings settings) {
         this(billing, settings, null);
     }
-    ParkingLifecycleSimulator(BillingService billing, ScenarioSettings settings, org.example.model.AirportConfiguration airport) {
+
+    ParkingLifecycleSimulator(
+            BillingService billing,
+            ScenarioSettings settings,
+            org.example.model.AirportConfiguration airport) {
+
+        this(billing, settings, airport,
+                new SimulatedParkingSpotDevice());
+    }
+
+    ParkingLifecycleSimulator(
+            BillingService billing,
+            ScenarioSettings settings,
+            org.example.model.AirportConfiguration airport,
+            ParkingSpotDevice spotDevice) {
+
         this.billing = billing;
         this.settings = settings;
         this.airport = airport;
+        this.spotDevice = spotDevice;
     }
 
     boolean process(Connection connection, SimulationRunner.Run run, SimulationRunner.Event event) throws SQLException {
@@ -37,17 +57,32 @@ final class ParkingLifecycleSimulator {
                 String observedSpot = (settings == null ? ParkingEnforcement.demonstration(number, 23)
                         : settings.occurs(run.seed(), number, 23, settings.wrongParking()))
                         ? ParkingEnforcement.findWrongSpot(connection, run.id(), number, at) : null;
-                observeParking(connection, run, number, session, at, session.plate(),
-                        observedSpot == null ? session.spotId() : observedSpot);
+                var observation = spotDevice.detectArrival(
+                        observedSpot == null ? session.spotId() : observedSpot,
+                        session.plate());
+                if (observation.occupied()) {
+                    observeParking(connection, run, number, session, at,
+                            observation.plate(), observation.spotId());
+                }
             }
             case RELOCATE -> {
                 String wrongSpot = ParkingEnforcement.activeWrongSpot(connection, run.id(), number);
                 requireSpotTransition(connection, run.id(), wrongSpot, SpotStatus.UNAUTHORIZED,
                         wrongSpot.equals(session.spotId()) ? SpotStatus.PENDING : SpotStatus.AVAILABLE);
                 ParkingEnforcement.resolve(connection, run.id(), number, ParkingViolation.UNAUTHORIZED_PARKING, at);
-                observeParking(connection, run, number, session, at, session.plate(), session.spotId());
+                var observation = spotDevice.detectArrival(
+                        session.spotId(), session.plate());
+                if (observation.occupied()) {
+                    observeParking(connection, run, number, session, at,
+                            observation.plate(), observation.spotId());
+                }
             }
             case LEAVE_SPOT -> {
+                var observation = spotDevice.detectDeparture(
+                        session.spotId(), session.plate());
+                if (observation.occupied()) {
+                    throw new SQLException("Vehicle has not left the parking spot");
+                }
                 update(connection, """
                         UPDATE parking_simulation.sim_session SET state = 'LEFT_SPOT', left_spot_at = ?,
                             billable_seconds = ? - parked_at

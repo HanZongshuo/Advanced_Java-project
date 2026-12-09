@@ -17,11 +17,27 @@ import org.example.billing.TariffPolicy;
 import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.User.UserType;
+import org.example.device.EntryGate;
+import org.example.device.SimulatedEntryGate;
+import org.example.device.ParkingSpotDevice;
+import org.example.device.SimulatedParkingSpotDevice;
 
 /** Runs a bounded number of durable events using only the persisted simulation clock. */
 public final class SimulationRunner {
     private static final long SEED = 20_261_201L;
     private static final int SECONDS_PER_DAY = 86_400;
+    private final EntryGate entryGate;
+    private final ParkingSpotDevice spotDevice;
+    public SimulationRunner() {
+        this(new SimulatedEntryGate(),
+                new SimulatedParkingSpotDevice());
+    }
+
+    public SimulationRunner(EntryGate entryGate,
+                            ParkingSpotDevice spotDevice) {
+        this.entryGate = entryGate;
+        this.spotDevice = spotDevice;
+    }
 
     public void run(Connection connection, AirportConfiguration airport, int maxEvents)
             throws IOException, SQLException {
@@ -71,7 +87,7 @@ public final class SimulationRunner {
                 org.example.settlement.AutomaticSettlement.initializeRun(connection, run.id(), run.virtualAt());
             if (org.example.security.SecuritySchema.enabled()) org.example.security.SecurityService.sync(connection, run.id(), run.virtualAt());
             connection.commit();
-            return new Playback(connection, airport, run, billing, arrivals, settings);
+            return new Playback(connection, airport, run, billing, arrivals, settings, entryGate, spotDevice,!created);
         } catch (IOException | SQLException | RuntimeException error) {
             rollback(connection, error);
             throw error;
@@ -87,17 +103,31 @@ public final class SimulationRunner {
         private final ParkingLifecycleSimulator lifecycle;
         private final ScenarioSettings settings;
         private long clock;
+        private final EntryGate entryGate;
+        private final boolean restoredFromBackup;
 
-        private Playback(Connection connection, AirportConfiguration airport, Run run, BillingService billing,
-                ArrivalSimulator arrivals, ScenarioSettings settings) {
+
+        private Playback(Connection connection,
+                         AirportConfiguration airport,
+                         Run run,
+                         BillingService billing,
+                         ArrivalSimulator arrivals,
+                         ScenarioSettings settings,
+                         EntryGate entryGate,
+                         ParkingSpotDevice spotDevice,
+                         boolean restoredFromBackup) {
             this.connection = connection;
             this.airport = airport;
             this.run = run;
             clock = run.virtualAt();
             this.arrivals = arrivals;
             this.settings = settings;
+            this.entryGate = entryGate;
+            this.restoredFromBackup = restoredFromBackup;
+
             allocator = new SpotAllocator(airport);
-            lifecycle = new ParkingLifecycleSimulator(billing, settings, airport);
+            lifecycle = new ParkingLifecycleSimulator(
+                    billing, settings, airport, spotDevice);
         }
 
         public void closeLane(String lane, long reopensAt) throws SQLException {
@@ -110,7 +140,9 @@ public final class SimulationRunner {
                 throw error;
             }
         }
-
+        public boolean isRestoredFromBackup() {
+            return restoredFromBackup;
+        }
         public void step() throws SQLException {
             process(null, 1);
         }
@@ -175,7 +207,7 @@ public final class SimulationRunner {
                     } else {
                         boolean completed = true;
                         if (event.type() == EventType.ARRIVAL) {
-                            arrive(connection, run, event, arrivals, allocator, settings);
+                            arrive(connection, run, event, arrivals, allocator, settings,entryGate);
                         } else {
                             completed = lifecycle.process(connection, run, event);
                         }
@@ -422,7 +454,7 @@ public final class SimulationRunner {
     }
 
     private static void arrive(Connection connection, Run run, Event event, ArrivalSimulator arrivals,
-            SpotAllocator allocator, ScenarioSettings settings) throws SQLException {
+            SpotAllocator allocator, ScenarioSettings settings,EntryGate entryGate) throws SQLException {
         long at = event.at();
         long number = event.reference();
         var holds = Reservations.active(connection, run.id(), at);
@@ -431,7 +463,7 @@ public final class SimulationRunner {
                 .orElseThrow(() -> new SQLException("Missing hold for a scheduled parking reservation")) : null;
         var planned = ArrivalPlan.read(connection, arrivals, run.id(), number, at);
         if (planned == null) throw new SQLException("Missing planned arrival " + number);
-        var request = planned.request();
+        var request = entryGate.capture(planned.request());
 
         SpotAllocator.Recommendation recommendation = null;
         String rejection = rejectionReason(connection, run.id(), request);
@@ -447,6 +479,9 @@ public final class SimulationRunner {
             }
         }
         saveRequest(connection, run.id(), number, at, request, recommendation, rejection);
+        if (recommendation != null) {
+            entryGate.open();
+        }
         if (booking != null) {
             Reservations.close(connection, run.id(), booking.id(), at, recommendation != null);
             if (org.example.maintenance.MaintenanceSchema.enabled() && recommendation != null && !recommendation.spotId().equals(booking.spotId())) {
@@ -464,10 +499,12 @@ public final class SimulationRunner {
                 enqueue(connection, run.id(), Math.max(at, next), EventType.ARRIVAL, number + 1);
             }
         }
-        if (recommendation != null) {
+        if (recommendation != null && entryGate.isOpen()) {
             ParkingEnforcement.scheduleArrival(connection, run.id(), number,
                     at + request.parkDelay() + recommendation.trafficDelay(),
                     settings.occurs(run.seed(), number, 7, settings.entryDelay()));
+
+            entryGate.close();
         }
     }
 

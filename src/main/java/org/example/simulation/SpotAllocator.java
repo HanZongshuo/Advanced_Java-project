@@ -60,6 +60,11 @@ final class SpotAllocator {
                 }
             }
             int capacity = zone.spotIds().size();
+            if (capacity == 0) {
+                continue;
+            }
+            double occupancyRate = (parked + arriving + held)
+                    / (double) capacity;
             if (bookedSpot == null
                     ? 100L * (parked + arriving + held) >= (long) capacity * airport.settings().allocationStopPercent()
                     : !zone.spotIds().contains(bookedSpot)) {
@@ -89,9 +94,19 @@ final class SpotAllocator {
                         continue;
                     }
                     double proximity = 1.0 / (1 + distance.getAsInt() / 300.0);
+                    double distancePreference = urgent
+                            ? proximity
+                            : (1 - occupancyRate) * proximity
+                            + occupancyRate * (1 - proximity);
                     double fit = spacePreference(request, spot);
-                    double score = urgent ? 0.65 * proximity + 0.25 * lessCongested + 0.10 * fit
-                            : 0.55 * proximity + 0.30 * lessCongested + 0.15 * fit;
+                    double score = urgent
+                            ? 0.65 * distancePreference
+                            + 0.25 * lessCongested
+                            + 0.10 * fit
+                            : 0.55 * distancePreference
+                            + 0.30 * lessCongested
+                            + 0.15 * fit;
+
                     score -= trafficDelay / 1200.0;
                     if (best == null || score > best.score()
                             || (score == best.score() && spotId.compareTo(best.spotId()) < 0)) {
@@ -109,6 +124,11 @@ final class SpotAllocator {
     }
 
     private static boolean eligible(ArrivalSimulator.Request request, ParkingSpot spot) {
+        if (request.expectedSeconds() > LONG_STAY_SECONDS
+                && spot.spotType() != ParkingSpot.SpotType.LONG_TERM) {
+            return false;
+        }
+
         Dimensions bay = spot.dimensions();
         Dimensions vehicle = request.size();
         if (spot.vehicleType() != request.driver().vehicleType() || bay == null

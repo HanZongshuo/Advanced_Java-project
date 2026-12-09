@@ -1,0 +1,28 @@
+package org.example.device;
+
+import org.example.simulation.ArrivalSimulator;
+
+public class SimulatedEntryGate implements EntryGate {
+    private boolean opened = false;
+
+    @Override
+    public ArrivalSimulator.Request capture(
+            ArrivalSimulator.Request request) {
+        return request;
+    }
+
+    @Override
+    public void open() {
+        opened = true;
+    }
+
+    @Override
+    public void close() {
+        opened = false;
+    }
+
+    @Override
+    public boolean isOpen() {
+        return opened;
+    }
+}

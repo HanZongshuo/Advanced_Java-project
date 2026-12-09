@@ -98,6 +98,8 @@ public final class AirportDashboard {
     private final org.example.security.ui.SecurityPanel securityPanel;
     private List<org.example.security.SecurityOperations.Notice> securityUpdates = List.of();
     private final Label overall = new Label();
+    private final Label recoveryStatus = new Label("Checking saved data...");
+    private boolean recoveryStatusInitialized = false;
     private final ProgressBar overallProgress = new ProgressBar(0);
     private final Label overviewCounts = new Label();
     private final Label departingNow = new Label();
@@ -312,7 +314,7 @@ public final class AirportDashboard {
             seekBy(-60);
         });
 
-        var bar = new HBox(10, modeLabel, time, stretch(), back, step, play, new Label("Speed"), speeds);
+        var bar = new HBox(10, modeLabel, time, recoveryStatus, stretch(), back, step, play, new Label("Speed"), speeds);
         bar.getStyleClass().add("transport");
         bar.setAlignment(Pos.CENTER_LEFT);
         var footer = new VBox(4, issue, bar);
@@ -660,6 +662,10 @@ public final class AirportDashboard {
             Platform.runLater(() -> {
                 if (!closed) {
                     scenarioPanel.ready(message);
+                    if (newRun && message.equals("New run is ready. Open Gate or press Play.")) {
+                        recoveryStatus.setText("New run");
+                        recoveryStatusInitialized = true;
+                    }
                     request(Request.REFRESH);
                 }
             });
@@ -676,6 +682,13 @@ public final class AirportDashboard {
             issue.setText(message);
         } else if (live == (screen != Screen.REPLAY) && (live || Objects.equals(target, replayAt) || replayAt == null)) {
             view = next;
+            if (live && !recoveryStatusInitialized) {
+                recoveryStatus.setText(next.liveAt() != null
+                        ? "Restored from backup"
+                        : "New run");
+
+                recoveryStatusInitialized = true;
+            }
             if (live && view.liveAt() != null && !view.pendingEvents() && playing) {
                 playing = false;
                 queued = Request.REFRESH;
@@ -766,6 +779,26 @@ public final class AirportDashboard {
 
     private void renderSecurity() {
         securityFeed.getChildren().clear();
+        for (var region : airport.zones().values()) {
+            var count = occupancy(region.spotIds());
+            if (count.atLeast(airport.settings().occupancyWarningPercent())) {
+                boolean restricted = count.atLeast(
+                        airport.settings().allocationStopPercent());
+                var warning = new Label(
+                        "Zone " + region.zoneId()
+                                + " - " + count.pressurePercent() + "% load\n"
+                                + (restricted
+                                ? "Access suspended. Redirect vehicles."
+                                : "Occupancy warning. Security staff on standby.")
+                );
+
+                warning.setWrapText(true);
+                warning.getStyleClass().add(
+                        restricted ? "alert-restricted" : "alert-warning");
+
+                securityFeed.getChildren().add(warning);
+            }
+        }
         for (var notice : securityUpdates) {
             if (securityRecipient.getValue() == null || !notice.recipient().equals(securityRecipient.getValue().name())) continue;
             var open = new Button("Case #" + notice.caseId() + " · " + notice.type().replace('_', ' ') + " · " + notice.state());

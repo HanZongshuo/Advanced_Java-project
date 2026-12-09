@@ -16,7 +16,7 @@ import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 
 /** Simulates what a gate learns from a plate read and its entry kiosk. */
-final class ArrivalSimulator {
+public final class ArrivalSimulator {
     private static final int CAR_EV_PERCENT = 20;
     private static final int COMMERCIAL_EV_PERCENT = 10;
     private static final int EV_CHARGING_REQUEST_PERCENT = 35;
@@ -139,7 +139,7 @@ final class ArrivalSimulator {
     record FlightChoice(long id, String terminalId, boolean departure, long scheduledAt, String number) {
     }
 
-    record Request(Driver driver, Dimensions size, FlightChoice flight, boolean subscriptionValid, boolean electric,
+    public record Request(Driver driver, Dimensions size, FlightChoice flight, boolean subscriptionValid, boolean electric,
             boolean charging, boolean accessible, long expectedSeconds, long nextArrivalDelay, long parkDelay) {
     }
 }
