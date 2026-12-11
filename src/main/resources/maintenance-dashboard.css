@@ -1,5 +1,44 @@
-.maintenance-panel .maintenance-card { -fx-padding: 16; -fx-background-color: white; -fx-border-color: #dce5e7; -fx-border-radius: 9; -fx-background-radius: 9; }
-.maintenance-panel .maintenance-title { -fx-font-size: 19px; -fx-font-weight: bold; -fx-text-fill: #165e64; }
-.maintenance-panel .maintenance-summary { -fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #24576b; }
-.maintenance-panel .table-row-cell { -fx-cell-size: 52px; }
+.maintenance-panel { -fx-background-color: #f5f7fb; }
+.maintenance-panel .maintenance-page-title { -fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: #152d50; }
+.maintenance-panel .maintenance-page-tag { -fx-background-color: #e8efff; -fx-text-fill: #315fa8; -fx-font-size: 10px; -fx-font-weight: bold; -fx-padding: 6 10; -fx-background-radius: 6; }
+.maintenance-panel .maintenance-metric { -fx-padding: 10 16; -fx-background-color: white; -fx-background-radius: 10; -fx-border-radius: 10; -fx-border-color: #dbe4f0; }
+.maintenance-panel .maintenance-metric-value { -fx-font-size: 25px; -fx-font-weight: bold; -fx-text-fill: #2458dc; }
+.maintenance-panel .maintenance-metric .muted { -fx-font-size: 10px; }
+.maintenance-panel .maintenance-warning .maintenance-metric-value { -fx-text-fill: #a76a10; }
+.maintenance-panel .maintenance-danger .maintenance-metric-value { -fx-text-fill: #be4654; }
+.maintenance-panel .maintenance-field-label { -fx-font-size: 11px; -fx-text-fill: #65768d; }
+.maintenance-panel .maintenance-filter-card { -fx-padding: 10 14; -fx-background-color: #edf2fa; -fx-background-radius: 10; }
+.maintenance-panel .maintenance-filter-card > .vbox { -fx-spacing: 4; }
+.maintenance-panel .maintenance-card { -fx-padding: 14; -fx-background-color: white; -fx-border-color: #dbe4f0; -fx-border-radius: 10; -fx-background-radius: 10; }
+.maintenance-panel .maintenance-title { -fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: #17365e; }
+.maintenance-panel .maintenance-section-title { -fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #17365e; }
+.maintenance-panel .maintenance-list-card { -fx-background-color: white; -fx-border-color: #dbe4f0; -fx-background-radius: 10; -fx-border-radius: 10; }
+.maintenance-panel .maintenance-list-heading { -fx-padding: 12 14; }
+.maintenance-panel .maintenance-pagination { -fx-padding: 8 12; -fx-border-color: #e4ebf4 transparent transparent transparent; }
+.maintenance-panel .maintenance-pagination .label { -fx-font-size: 11px; -fx-text-fill: #63758f; }
+.maintenance-panel .maintenance-split { -fx-background-color: transparent; -fx-padding: 0; }
+.maintenance-panel .split-pane-divider { -fx-padding: 0 6; -fx-background-color: transparent; }
+.maintenance-panel .maintenance-device-status { -fx-background-color: #f5f8fd; -fx-background-radius: 7; -fx-padding: 7; }
+.maintenance-panel .maintenance-message { -fx-font-size: 12px; -fx-text-fill: #63758f; }
+.maintenance-panel .maintenance-feedback { -fx-padding: 7 11; -fx-background-color: #eaf1ff; -fx-text-fill: #244f99; -fx-background-radius: 7; }
+.maintenance-panel .maintenance-badge { -fx-font-size: 10px; -fx-font-weight: bold; -fx-padding: 4 7; -fx-background-radius: 5; }
+.maintenance-panel .badge-success { -fx-background-color: #e5f4ee; -fx-text-fill: #187558; }
+.maintenance-panel .badge-danger { -fx-background-color: #fce9ec; -fx-text-fill: #b43e51; }
+.maintenance-panel .badge-warning { -fx-background-color: #fff1d9; -fx-text-fill: #986313; }
+.maintenance-panel .badge-neutral { -fx-background-color: #eaf0fa; -fx-text-fill: #476488; }
+.maintenance-panel .maintenance-primary { -fx-background-color: #2458dc; -fx-border-color: #2458dc; -fx-text-fill: white; }
+.maintenance-panel .maintenance-primary:hover { -fx-background-color: #1947be; }
+.maintenance-panel .maintenance-success { -fx-background-color: #e8f5ef; -fx-border-color: #bbdfcf; -fx-text-fill: #187558; }
+.maintenance-panel .maintenance-warning-button { -fx-text-fill: #986313; }
+.maintenance-panel .table-view { -fx-background-color: white; -fx-background-insets: 0; -fx-padding: 0; }
+.maintenance-panel .column-header-background { -fx-background-color: #eef3fa; }
+.maintenance-panel .column-header, .maintenance-panel .filler { -fx-background-color: #eef3fa; -fx-size: 36; -fx-border-color: transparent; }
+.maintenance-panel .column-header .label { -fx-alignment: center-left; -fx-padding: 0 8; -fx-font-size: 11px; -fx-text-fill: #526987; }
+.maintenance-panel .table-row-cell { -fx-cell-size: 49px; -fx-background-color: white; }
+.maintenance-panel .table-row-cell:odd { -fx-background-color: #f8fafd; }
+.maintenance-panel .table-row-cell:selected { -fx-background-color: #e6efff; }
+.maintenance-panel .table-cell { -fx-border-color: transparent transparent #edf1f7 transparent; -fx-padding: 5 8; -fx-alignment: center-left; -fx-text-fill: #253e5f; }
+.maintenance-panel .titled-pane > .title { -fx-background-color: #eef3fa; -fx-background-radius: 6; -fx-padding: 8 10; }
+.maintenance-panel .titled-pane { -fx-text-fill: #3b587a; -fx-font-size: 12px; }
+.maintenance-panel .titled-pane > .content { -fx-background-color: white; -fx-border-color: #e0e7f1; -fx-padding: 9; }
 .maintenance-panel .text-area { -fx-font-size: 12px; }
