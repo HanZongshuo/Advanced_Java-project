@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import static org.example.maintenance.DeviceGateway.*;
@@ -5,13 +11,13 @@ import static org.example.maintenance.Maintenance.*;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
-import org.example.integration.LocalIntegrationMain;
+import org.example.integration.MiaIntegrationFixture;
 import org.example.maintenance.*;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 
 /** Exercises maintenance against the actual allocator, durable events and MySQL rollback. */
 public final class MaintenanceIntegrationTest {
-    private static LocalIntegrationMain.Prepared prepared;
+    private static MiaIntegrationFixture.Prepared prepared;
     private static MaintenanceService service;
     private static int scenarios, checks;
     private static long counter = 2_000_000;
@@ -20,10 +26,10 @@ public final class MaintenanceIntegrationTest {
         String url = System.getenv("SETTLEMENT_TEST_URL"), directory = System.getenv("SETTLEMENT_TEST_DATADIR");
         if (directory == null || !java.nio.file.Path.of(directory).endsWith(java.nio.file.Path.of("target", "integration-it", "data")))
             throw new IllegalStateException("An isolated integration-it server is required");
-        prepared = LocalIntegrationMain.prepare(url, directory);
+        prepared = MiaIntegrationFixture.prepare(url, directory);
         try (var playback = prepared.repository().openPlayback(prepared.airport(), true)) { }
-        prepared = LocalIntegrationMain.prepare(url, directory);
-        service = new MaintenanceService(prepared.repository()::openConnection, "DEMO", DeviceGateway.simulated());
+        prepared = MiaIntegrationFixture.prepare(url, directory);
+        service = new MaintenanceService(prepared.repository()::openConnection, "MIA", DeviceGateway.simulated());
         test("free bay fault, self-tests, explicit reopening and idempotent report replay", MaintenanceIntegrationTest::faultAndRepair);
         test("two failed components and manual maintenance are cleared independently", MaintenanceIntegrationTest::bothDevices);
         test("arrival reservation is redirected away from a failed reserved bay", MaintenanceIntegrationTest::reservation);
@@ -43,8 +49,8 @@ public final class MaintenanceIntegrationTest {
     private static void check(boolean value, String message) { checks++; if (!value) throw new AssertionError(message); }
     private static String key() { return UUID.randomUUID().toString(); }
     private static Connection connect() throws SQLException { return prepared.repository().openConnection(); }
-    private static long run() throws Exception { try (var c = connect()) { return DemoData.run(c); } }
-    private static long now() throws Exception { try (var c = connect()) { return DemoData.now(c); } }
+    private static long run() throws Exception { try (var c = connect()) { return SettlementTestData.run(c); } }
+    private static long now() throws Exception { try (var c = connect()) { return SettlementTestData.now(c); } }
     private static Bay bay(String spot) throws Exception { return service.page(spot, "", "ALL", 0, 100).bays().stream().filter(b -> b.spot().equals(spot)).findFirst().orElseThrow(); }
     private static String physical(String spot) throws Exception { return text("SELECT status FROM mia_parking_spot WHERE spot_id=?", spot); }
     private static String state(long id) throws Exception { return text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?", id); }
@@ -100,18 +106,35 @@ public final class MaintenanceIntegrationTest {
             q.setLong(1, run()); try (var r = q.executeQuery()) { r.next(); reservation = r.getLong(1); spot = r.getString(2); at = r.getLong(3); }
         }
         service.fault(key(), spot, Component.SENSOR, "Reserved bay sensor failed");
-        try (var c = connect()) {
-            var preview = new GateForecast(prepared.airport()).read(c, 10).vehicles().stream()
-                    .filter(v -> v.number() == -reservation).findFirst().orElseThrow();
-            check(preview.bay() == null || !preview.bay().equals(spot), "gate preview does not suggest the failed reservation bay");
-        }
+        var forecast = new GateForecast(prepared.airport());
+        long arrival = -reservation;
+        var preview = journey(forecast, arrival);
+        check(preview.bay() != null && !preview.bay().equals(spot), "gate preview suggests a replacement for the failed bay");
+        check(preview.walk() != null && preview.walk().distance()
+                == prepared.airport().walkingDistanceMeters(preview.bay(), preview.terminal()).orElseThrow(),
+                "preview walking distance starts at the replacement bay");
         advance(at - now() + 1);
-        String replacement = text("SELECT spot_id FROM parking_simulation.sim_session WHERE run_id=? AND arrival_number=?", run(), -reservation);
+        String replacement = text("SELECT spot_id FROM parking_simulation.sim_session WHERE run_id=? AND arrival_number=?", run(), arrival);
         check(!replacement.equals(spot), "booked driver receives an eligible replacement");
         check(physical(spot).equals("UNAVAILABLE"), "failed reserved bay remains closed");
         check(service.history(spot).stream().anyMatch(h -> h.kind().equals("REROUTE") && replacement.equals(h.target())), "reservation reroute audited");
+
+        var driving = journey(forecast, arrival);
+        check(driving.status() == GateForecast.Status.DRIVING && driving.bay().equals(replacement), "journey follows the actual bay after entry");
+        check(driving.plate().equals(preview.plate()) && driving.userId().equals(preview.userId()), "journey retains the same plate and user");
+        advance(driving.atBay() - now());
+        var walking = journey(forecast, arrival);
+        check(walking.status() == GateForecast.Status.WALKING && walking.bay().equals(replacement), "parked journey retains its bay as walking origin");
+        check(walking.walk().at() > walking.atBay() && walking.flight().equals(preview.flight()), "terminal ETA and flight stay linked to the same journey");
         clean(spot);
     }
+    private static GateForecast.Journey journey(GateForecast forecast, long arrival) throws SQLException {
+        try (var c = connect()) {
+            return forecast.read(c, 15).journeys().stream()
+                    .filter(journey -> journey.number() == arrival).findFirst().orElseThrow();
+        }
+    }
+
     private static Fixture pendingFixture() throws Exception {
         String spot = free(); long run = run(), at = now(), arrival;
         try (var c = connect()) {
@@ -153,7 +176,7 @@ public final class MaintenanceIntegrationTest {
         String target = text("SELECT spot_id FROM parking_simulation.sim_session WHERE session_id=?", f.id());
         check(!target.equals(f.spot()) && state(f.id()).equals("PENDING"), "driver redirected before simulated parking");
         check(physical(f.spot()).equals("UNAVAILABLE") && physical(target).equals("PENDING"), "old bay closed; replacement reserved");
-        var past = prepared.repository().readSimulationView("DEMO", beforeReroute, run());
+        var past = prepared.repository().readSimulationView("MIA", beforeReroute, run());
         check(past.assignments().containsKey(f.spot()) && past.assignments().get(f.spot()).status() == org.example.model.ParkingSpot.SpotStatus.PENDING,
                 "historical view retains the original approaching assignment before reroute");
         check(scalar("SELECT COUNT(*) FROM parking_simulation.billing_invoice WHERE session_id=?", f.id()) == 0, "no invoice before actual parking and leaving");
@@ -205,11 +228,11 @@ public final class MaintenanceIntegrationTest {
     }
     private static void replay() throws Exception {
         String spot = free(); long at = now(), run = run(); service.fault(key(), spot, Component.CAMERA, "Replay");
-        var recreated = new MaintenanceService(prepared.repository()::openConnection, "DEMO", DeviceGateway.simulated());
+        var recreated = new MaintenanceService(prepared.repository()::openConnection, "MIA", DeviceGateway.simulated());
         check(recreated.page(spot, "", "FAULT", 0, 10).total() == 1, "new service recovers persistent device state");
         advance(1); clean(spot);
-        check(prepared.repository().readSimulationView("DEMO", at, run).states().get(spot) == org.example.model.ParkingSpot.SpotStatus.UNAVAILABLE, "historical view remains closed before repair");
-        check(prepared.repository().readSimulationView("DEMO", now(), run).states().get(spot) == org.example.model.ParkingSpot.SpotStatus.AVAILABLE, "historical reopening is restored");
+        check(prepared.repository().readSimulationView("MIA", at, run).states().get(spot) == org.example.model.ParkingSpot.SpotStatus.UNAVAILABLE, "historical view remains closed before repair");
+        check(prepared.repository().readSimulationView("MIA", now(), run).states().get(spot) == org.example.model.ParkingSpot.SpotStatus.AVAILABLE, "historical reopening is restored");
     }
     private static void concurrent() throws Exception {
         String spot = free(); long revision = bay(spot).revision();
@@ -227,7 +250,7 @@ public final class MaintenanceIntegrationTest {
         check(denied && physical(spot).equals(before), "foreign airport cannot modify bay");
         try (var c = connect(); var q = c.createStatement()) { q.execute("CREATE DATABASE IF NOT EXISTS maintenance_other_layout"); }
         denied = false;
-        try { new MaintenanceService(() -> { var c = connect(); c.setCatalog("maintenance_other_layout"); return c; }, "DEMO", DeviceGateway.simulated()).fault(key(), spot, Component.CAMERA, "Foreign"); }
+        try { new MaintenanceService(() -> { var c = connect(); c.setCatalog("maintenance_other_layout"); return c; }, "MIA", DeviceGateway.simulated()).fault(key(), spot, Component.CAMERA, "Foreign"); }
         catch (SQLException expected) { denied = true; } check(denied, "foreign database cannot target airport");
         try (var c = connect()) { c.setAutoCommit(false); denied = false; try { MaintenanceSchema.initialize(c); } catch (SQLException expected) { denied = true; } c.rollback(); }
         check(denied, "schema setup cannot commit active transactions");

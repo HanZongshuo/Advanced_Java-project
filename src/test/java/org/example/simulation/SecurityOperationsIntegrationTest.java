@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import static org.example.security.SecurityOperations.*;
@@ -7,15 +13,15 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
-import org.example.integration.LocalIntegrationMain;
+import org.example.integration.MiaIntegrationFixture;
 import org.example.model.User.UserType;
 import org.example.model.ParkingViolation;
 import org.example.security.*;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 
 /** Actual MySQL, original parking events and independent patrol/control-center commands. */
 public final class SecurityOperationsIntegrationTest {
-    private static LocalIntegrationMain.Prepared prepared;
+    private static MiaIntegrationFixture.Prepared prepared;
     private static SecurityService service;
     private static int scenarios,checks,sequence;
     private static long arrivalCounter=3_000_000;
@@ -24,7 +30,7 @@ public final class SecurityOperationsIntegrationTest {
     public static void main(String[] args)throws Exception{
         String url=System.getenv("SETTLEMENT_TEST_URL"),directory=System.getenv("SETTLEMENT_TEST_DATADIR");
         if(directory==null||!Path.of(directory).endsWith(Path.of("target","integration-it","data")))throw new IllegalStateException("An isolated integration-it database is required");
-        prepared=LocalIntegrationMain.prepare(url,directory);service=new SecurityService(prepared.repository()::openConnection,"DEMO");
+        prepared=MiaIntegrationFixture.prepare(url,directory);service=new SecurityService(prepared.repository()::openConnection,"MIA");
         if(args.length==2&&args[0].startsWith("--halt-")){halt(args[0],Long.parseLong(args[1]));return;}
         try(var p=prepared.repository().openPlayback(prepared.airport(),true)){}
         test("patrol report persists once and sends a control-center notification",SecurityOperationsIntegrationTest::report);
@@ -49,8 +55,8 @@ public final class SecurityOperationsIntegrationTest {
     private static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
     private static String key(){return UUID.randomUUID().toString();}
     private static Connection connect()throws SQLException{return prepared.repository().openConnection();}
-    private static long run()throws Exception{try(var c=connect()){return DemoData.run(c);}}
-    private static long now()throws Exception{try(var c=connect()){return DemoData.now(c);}}
+    private static long run()throws Exception{try(var c=connect()){return SettlementTestData.run(c);}}
+    private static long now()throws Exception{try(var c=connect()){return SettlementTestData.now(c);}}
     private static String bay(){return prepared.airport().spots().keySet().iterator().next();}
     private static Case get(long id)throws Exception{return service.detail(run(),id).incident();}
     private static Case manual(Actor actor)throws Exception{return get(service.report(key(),run(),actor,"ASSISTANCE",bay(),"S-"+PREFIX+"-"+(++sequence),"Driver requests directions").caseId());}
@@ -155,7 +161,7 @@ public final class SecurityOperationsIntegrationTest {
     }
     private static void association()throws Exception{
         String user="S-"+PREFIX+"-"+(++sequence);long id;
-        try(var c=connect()){id=LocalIntegrationMain.sample(c,prepared.airport(),user,user,UserType.OCCASIONAL,600,false,sequence);}
+        try(var c=connect()){id=MiaIntegrationFixture.sample(c,prepared.airport(),user,user,UserType.OCCASIONAL,600,false,sequence);}
         String spot=text("SELECT spot_id FROM parking_simulation.sim_session WHERE session_id=?",id);
         Case linked=get(service.report(key(),run(),PATROL_ONE,"LOST_VEHICLE",spot,user,"Driver needs help finding exit").caseId());
         check(linked.session()!=null&&linked.session()==id,"matching active plate and bay attach original session");
@@ -220,9 +226,10 @@ public final class SecurityOperationsIntegrationTest {
     }
     private static void crash(boolean committed)throws Exception{
         String u="S-"+PREFIX+"-"+(++sequence);long id;
-        try(var c=connect()){id=LocalIntegrationMain.sample(c,prepared.airport(),u,u,UserType.OCCASIONAL,600,false,sequence);}
-        String java=Path.of(System.getProperty("java.home"),"bin","java.exe").toString();
-        Process child=new ProcessBuilder(java,"--module-path",System.getProperty("jdk.module.path"),"--add-modules","javafx.controls","-cp",System.getProperty("java.class.path"),SecurityOperationsIntegrationTest.class.getName(),committed?"--halt-after":"--halt-before",Long.toString(id)).inheritIO().start();
+        try(var c=connect()){id=MiaIntegrationFixture.sample(c,prepared.airport(),u,u,UserType.OCCASIONAL,600,false,sequence);}
+        String launcher=System.getProperty("os.name").startsWith("Windows")?"java.exe":"java";
+        String java=Path.of(System.getProperty("java.home"),"bin",launcher).toString();
+        Process child=new ProcessBuilder(java,"-cp",System.getProperty("java.class.path"),SecurityOperationsIntegrationTest.class.getName(),committed?"--halt-after":"--halt-before",Long.toString(id)).inheritIO().start();
         if(!child.waitFor(40,TimeUnit.SECONDS)){child.destroyForcibly();throw new AssertionError("Crash child timed out");}
         check(child.exitValue()==(committed?28:27),"child halted without shutdown hooks");
         check(number("SELECT COUNT(*) FROM parking_simulation.security_case WHERE run_id=? AND session_id=?",run(),id)==(committed?1:0),"case survival matches source transaction commit");
@@ -230,7 +237,7 @@ public final class SecurityOperationsIntegrationTest {
     }
     private static void halt(String mode,long id)throws Exception{
         try(var c=connect()){
-            long run=DemoData.run(c),at=DemoData.now(c);long arrival=number("SELECT arrival_number FROM parking_simulation.sim_session WHERE session_id=? AND run_id=?",id,run);
+            long run=SettlementTestData.run(c),at=SettlementTestData.now(c);long arrival=number("SELECT arrival_number FROM parking_simulation.sim_session WHERE session_id=? AND run_id=?",id,run);
             String spot=text("SELECT spot_id FROM parking_simulation.sim_session WHERE session_id=?",id),plate=text("SELECT plate FROM parking_simulation.sim_session WHERE session_id=?",id);
             c.setAutoCommit(false);ParkingEnforcement.record(c,run,arrival,ParkingViolation.ENTRY_TIMEOUT,at,plate,spot,null);SecurityService.sync(c,run,at);
             if(mode.equals("--halt-after")){c.commit();Runtime.getRuntime().halt(28);}Runtime.getRuntime().halt(27);
@@ -238,12 +245,12 @@ public final class SecurityOperationsIntegrationTest {
     }
     private static void scope()throws Exception{
         Case c=manual(PATROL_ONE);long count=number("SELECT COUNT(*) FROM parking_simulation.security_case_event");
-        check(new SecurityService(prepared.repository()::openConnection,"DEMO").detail(run(),c.id()).incident().equals(c),"recreated service restores full case");
+        check(new SecurityService(prepared.repository()::openConnection,"MIA").detail(run(),c.id()).incident().equals(c),"recreated service restores full case");
         service.page(CENTER,new Filter("","ALL",false,0,25));service.detail(run(),c.id());service.notices();
         check(number("SELECT COUNT(*) FROM parking_simulation.security_case_event")==count,"read-only queries do not write audit records");
         boolean failed=false;try{new SecurityService(prepared.repository()::openConnection,"FOREIGN").detail(run(),c.id());}catch(SQLException expected){failed=true;}check(failed,"foreign airport cannot read case");
         try(var cx=connect();var q=cx.createStatement()){q.execute("CREATE DATABASE IF NOT EXISTS security_other_layout");}
-        failed=false;try{new SecurityService(()->{var cx=connect();cx.setCatalog("security_other_layout");return cx;},"DEMO").page(CENTER,new Filter("","ALL",false,0,25));}catch(SQLException expected){failed=true;}check(failed,"foreign layout cannot read cases");
+        failed=false;try{new SecurityService(()->{var cx=connect();cx.setCatalog("security_other_layout");return cx;},"MIA").page(CENTER,new Filter("","ALL",false,0,25));}catch(SQLException expected){failed=true;}check(failed,"foreign layout cannot read cases");
         try(var cx=connect()){cx.setAutoCommit(false);failed=false;try{SecuritySchema.initialize(cx);}catch(SQLException expected){failed=true;}cx.rollback();}check(failed,"schema initialization cannot implicitly commit active transaction");
         long old=run();try(var p=prepared.repository().openPlayback(prepared.airport(),true)){}
         check(run()!=old&&service.page(CENTER,new Filter("","ALL",false,0,25)).total()==0,"new run starts a separate case inbox");

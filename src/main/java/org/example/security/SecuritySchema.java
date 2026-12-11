@@ -12,7 +12,7 @@ import java.sql.*;
 
 public final class SecuritySchema {
     private SecuritySchema() { }
-    public static boolean enabled() { return Boolean.getBoolean("parking.localSecurityOperations"); }
+    public static boolean enabled() { return Boolean.parseBoolean(System.getProperty("parking.localSecurityOperations", "true")); }
     public static void initialize(Connection c) throws SQLException, IOException {
         if (!c.getAutoCommit()) throw new SQLException("Initialize security tables before starting transactions");
         try (var input = SecuritySchema.class.getResourceAsStream("/security-operations-schema.sql"); var q = c.createStatement()) {

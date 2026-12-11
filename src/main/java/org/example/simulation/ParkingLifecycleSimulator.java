@@ -105,11 +105,14 @@ final class ParkingLifecycleSimulator {
             case EXIT -> {
                 // Reaching the exit camera ends travel timeout, even while the driver is paying.
                 finishCheck(connection, run.id(), number, EventType.CHECK_EXIT, ParkingViolation.EXIT_TIMEOUT, at);
-                if (org.example.settlement.AirportExitIntegration.enabled()
-                        && !org.example.settlement.AirportExitIntegration.attempt(connection, airport(connection, run.id()),
-                                run.id(), at, session.id(), session.plate())) {
-                    SimulationRunner.retryExit(connection, event);
-                    return false;
+                if (org.example.settlement.AirportExitIntegration.enabled()) {
+                    // A run saved before billing was installed may still have vehicles on their way to the exit.
+                    billing.issue(connection, session.id(), at);
+                    if (!org.example.settlement.AirportExitIntegration.attempt(connection, airport(connection, run.id()),
+                            run.id(), at, session.id(), session.plate())) {
+                        SimulationRunner.retryExit(connection, event);
+                        return false;
+                    }
                 }
                 update(connection, """
                         UPDATE parking_simulation.sim_session SET state = 'EXITED', exited_at = ?

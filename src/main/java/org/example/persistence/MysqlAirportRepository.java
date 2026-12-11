@@ -52,20 +52,26 @@ public final class MysqlAirportRepository {
     }
 
     public static MysqlAirportRepository fromEnvironment() {
-        String url = System.getenv().getOrDefault("MIA_DB_URL", "jdbc:mysql://127.0.0.1:3306/mia_parking");
-        return fromEnvironment(url);
+        return fromEnvironment("jdbc:mysql://127.0.0.1:3306/mia_parking");
     }
 
-    public static MysqlAirportRepository fromEnvironment(String url) {
+    public static MysqlAirportRepository fromEnvironment(String defaultUrl) {
         String user = System.getenv("MIA_DB_USER");
         if (user == null || user.isBlank()) {
             throw new IllegalArgumentException("Set MIA_DB_USER to the MySQL application user");
         }
+        String url = System.getenv().getOrDefault("MIA_DB_URL", defaultUrl);
         return new MysqlAirportRepository(url, user, System.getenv().getOrDefault("MIA_DB_PASSWORD", ""));
     }
 
     public MysqlSimulationDataRepository simulationData() {
         return new MysqlSimulationDataRepository(this::openConnection);
+    }
+
+    public void initializeSimulationSchema() throws IOException, SQLException {
+        try (Connection connection = openConnection()) {
+            SimulationRunner.initializeSchema(connection);
+        }
     }
 
     public void runSimulation(AirportConfiguration airport, int maxEvents) throws IOException, SQLException {

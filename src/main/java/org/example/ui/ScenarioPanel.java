@@ -12,17 +12,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.example.model.AirportConfiguration;
 import org.example.simulation.ScenarioSettings;
 
-final class ScenarioPanel extends ScrollPane {
+final class ScenarioPanel extends BorderPane {
+    private static final double TWO_COLUMN_WIDTH = 900;
     private final TextField min = new TextField();
     private final TextField max = new TextField();
     private final TextField capacity = new TextField();
@@ -39,49 +45,91 @@ final class ScenarioPanel extends ScrollPane {
 
     ScenarioPanel(AirportConfiguration airport, BiConsumer<ScenarioSettings, Boolean> submit) {
         setId("scenario-panel");
-        setFitToWidth(true);
-        var note = new Label("Settings apply to new runs. Starting a new run archives the current run for replay.");
-        note.setWrapText(true);
-        var traffic = grid();
-        add(traffic, 0, "Minimum arrival interval (seconds)", min);
-        add(traffic, 1, "Maximum arrival interval (seconds)", max);
-        add(traffic, 2, "Concurrent ordinary admission limit", capacity);
-        var preferences = grid();
+        getStyleClass().addAll("ops-page", "scenario-page");
+
+        var title = label("User settings", "gate-page-title");
+        var note = label("Settings apply to the next run. Previous runs remain available in Replay.", "muted");
+        var heading = new VBox(5, title, note);
+        BorderPane.setMargin(heading, new Insets(0, 0, 14, 0));
+        setTop(heading);
+
+        var traffic = grid(68, 32);
+        add(traffic, 0, "Minimum interval (sec)", min);
+        add(traffic, 1, "Maximum interval (sec)", max);
+        add(traffic, 2, "Max. concurrent ordinary users", capacity);
+
+        var preferences = grid(20, 20, 20, 20, 20);
         for (String zone : airport.zones().keySet()) {
             var field = new TextField();
-            add(preferences, zones.size(), "Zone " + zone, field);
+            String name = "Zone " + zone;
+            var caption = label(name, "scenario-field-label");
+            configure(field, caption, name + " weight");
+            var choice = new VBox(4, caption, field);
+            preferences.add(choice, zones.size() % 5, zones.size() / 5);
             zones.put(zone, field);
         }
-        var durations = grid();
-        durations.addRow(0, new Label("Band"), new Label("Weight"), new Label("Min minutes"), new Label("Max minutes"));
+
+        var durations = grid(24, 20, 28, 28);
+        durations.addRow(0, label("Stay", "scenario-field-label"), label("Weight", "scenario-field-label"),
+                label("Min (min)", "scenario-field-label"), label("Max (min)", "scenario-field-label"));
         for (String name : ScenarioSettings.STAY_NAMES) {
-            List<TextField> fields = List.of(field(), field(), field());
+            var fields = List.of(new TextField(), new TextField(), new TextField());
+            configure(fields.get(0), null, name + " stay weight");
+            configure(fields.get(1), null, name + " stay minimum minutes");
+            configure(fields.get(2), null, name + " stay maximum minutes");
             durations.addRow(stays.size() + 1, new Label(name), fields.get(0), fields.get(1), fields.get(2));
             stays.add(fields);
         }
-        var anomalies = grid();
+
+        var anomalies = grid(68, 32);
         add(anomalies, 0, "Wrong parking (%)", wrong);
-        add(anomalies, 1, "Arrival at bay delayed (%)", entry);
-        add(anomalies, 2, "Exit delayed (%)", exit);
+        add(anomalies, 1, "Delayed arrival at bay (%)", entry);
+        add(anomalies, 2, "Delayed exit (%)", exit);
         add(anomalies, 3, "Overstay (%)", overstay);
 
+        var arrivalSettings = new VBox(14, section("Arrival traffic", null, traffic),
+                section("Zone preferences", "Higher weights make a zone more likely to be preferred.", preferences));
+        var parkingSettings = new VBox(14,
+                section("Parking duration", "Weights control how often each stay range is selected.", durations),
+                section("Anomaly probabilities", null, anomalies));
+        var form = new GridPane();
+        form.setId("scenario-sections");
+        form.setHgap(14);
+        form.setVgap(14);
+        form.getStyleClass().add("scenario-form");
+        form.addRow(0, arrivalSettings, parkingSettings);
+        layoutColumns(form, parkingSettings, false);
+        var scroll = new ScrollPane(form);
+        scroll.getStyleClass().add("scenario-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.viewportBoundsProperty().addListener((obs, old, bounds) -> {
+            boolean wide = bounds.getWidth() >= TWO_COLUMN_WIDTH;
+            if (form.getColumnConstraints().size() != (wide ? 2 : 1)) {
+                layoutColumns(form, parkingSettings, wide);
+            }
+        });
+        setCenter(scroll);
+
+        message.setId("scenario-message");
+        message.getStyleClass().add("ops-feedback");
         message.setWrapText(true);
+        message.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(message, Priority.ALWAYS);
         min.setId("scenario-min-arrival");
         save.setId("scenario-save");
         start.setId("scenario-start");
-        start.getStyleClass().add("primary-button");
+        start.getStyleClass().add("ops-primary");
         save.setOnAction(event -> submit(submit, false));
         start.setOnAction(event -> submit(submit, true));
         save.setDisable(true);
         start.setDisable(true);
-        var sections = new HBox(16,
-                new VBox(14, section("Traffic", traffic), section("Zone preference weights", preferences)),
-                new VBox(14, section("Declared parking duration", durations), section("Anomaly probabilities", anomalies)));
-        var title = new Label("User settings");
-        title.getStyleClass().add("section-title");
-        var layout = new VBox(14, title, note, new HBox(8, save, start), message, sections);
-        layout.setPadding(new Insets(18));
-        setContent(layout);
+        var actions = new HBox(9, save, start);
+        var footer = new HBox(12, message, actions);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+        footer.getStyleClass().add("scenario-actions");
+        BorderPane.setMargin(footer, new Insets(12, 0, 0, 0));
+        setBottom(footer);
     }
 
     boolean loaded() { return loaded; }
@@ -131,29 +179,58 @@ final class ScenarioPanel extends ScrollPane {
     private static int number(TextField field) { return Integer.parseInt(field.getText().strip()); }
     private static void put(TextField field, int value) { field.setText(Integer.toString(value)); }
 
-    private static TextField field() {
-        var field = new TextField();
-        field.setPrefColumnCount(6);
-        return field;
-    }
-
-    private static GridPane grid() {
+    private static GridPane grid(double... percentages) {
         var grid = new GridPane();
         grid.setHgap(10);
-        grid.setVgap(7);
+        grid.setVgap(8);
+        for (double percentage : percentages) {
+            var column = new ColumnConstraints();
+            column.setPercentWidth(percentage);
+            grid.getColumnConstraints().add(column);
+        }
         return grid;
     }
 
-    private static void add(GridPane grid, int row, String caption, TextField field) {
-        field.setPrefColumnCount(7);
-        grid.addRow(row, new Label(caption), field);
+    private static void add(GridPane grid, int row, String name, TextField field) {
+        var caption = label(name, "scenario-field-label");
+        configure(field, caption, name);
+        field.setMaxWidth(112);
+        grid.addRow(row, caption, field);
     }
 
-    private static VBox section(String name, GridPane grid) {
-        var title = new Label(name);
-        title.getStyleClass().add("section-title");
-        var card = new VBox(10, title, grid);
-        card.getStyleClass().add("card");
-        return card;
+    private static void configure(TextField field, Label caption, String description) {
+        field.getStyleClass().add("scenario-number");
+        field.setPrefColumnCount(5);
+        field.setMaxWidth(Double.MAX_VALUE);
+        field.setAccessibleText(description);
+        if (caption != null) caption.setLabelFor(field);
+    }
+
+    private static Label label(String text, String style) {
+        var label = new Label(text);
+        label.getStyleClass().add(style);
+        label.setWrapText(true);
+        label.setMinHeight(USE_PREF_SIZE);
+        return label;
+    }
+
+    private static VBox section(String name, String hint, Node controls) {
+        var contents = new VBox(10);
+        contents.getStyleClass().add("ops-detail");
+        if (hint != null) contents.getChildren().add(label(hint, "muted"));
+        contents.getChildren().add(controls);
+        return OperationsView.section(name, contents);
+    }
+
+    private static void layoutColumns(GridPane grid, VBox parkingSettings, boolean wide) {
+        var first = new ColumnConstraints();
+        first.setPercentWidth(wide ? 50 : 100);
+        grid.getColumnConstraints().setAll(first);
+        if (wide) {
+            var second = new ColumnConstraints();
+            second.setPercentWidth(50);
+            grid.getColumnConstraints().add(second);
+        }
+        GridPane.setConstraints(parkingSettings, wide ? 1 : 0, wide ? 0 : 1);
     }
 }

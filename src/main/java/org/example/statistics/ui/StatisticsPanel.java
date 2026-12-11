@@ -14,6 +14,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Function;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -22,8 +23,10 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.util.StringConverter;
 import org.example.statistics.StatisticsService;
+import org.example.ui.OperationsView;
 
 public final class StatisticsPanel extends BorderPane implements AutoCloseable {
+    private static final double SIDE_BY_SIDE_WIDTH = 1100;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter TICK = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private final StatisticsService service;
@@ -48,14 +51,13 @@ public final class StatisticsPanel extends BorderPane implements AutoCloseable {
     private boolean busy, closed, updating;
 
     public StatisticsPanel(StatisticsService service) {
-        this.service = service; setPadding(new Insets(18, 24, 18, 24)); getStyleClass().add("statistics-panel");
+        this.service = service; getStyleClass().addAll("ops-page", "statistics-panel");
         getStylesheets().add(StatisticsPanel.class.getResource("/statistics-dashboard.css").toExternalForm());
-        var heading = new Label("Parking statistics"); heading.getStyleClass().add("section-title");
-        var note = new Label("Read-only history · Virtual UTC time · One airport and simulation run per report"); note.getStyleClass().add("muted");
+        var heading = new Label("Statistics"); heading.getStyleClass().add("gate-page-title");
         runs.setId("statistics-run"); runs.setPrefWidth(130); zones.setId("statistics-zone"); zones.setPrefWidth(140);
         zones.getItems().add("All zones"); zones.getSelectionModel().selectFirst();
-        from.setId("statistics-from"); from.setPromptText("From UTC date"); from.setPrefWidth(170);
-        through.setId("statistics-through"); through.setPromptText("Through UTC date"); through.setPrefWidth(170);
+        from.setId("statistics-from"); from.setPromptText("YYYY-MM-DD"); from.setPrefWidth(135);
+        through.setId("statistics-through"); through.setPromptText("YYYY-MM-DD"); through.setPrefWidth(135);
         var dateConverter = new StringConverter<LocalDate>() {
             @Override public String toString(LocalDate value) { return value == null ? "" : value.toString(); }
             @Override public LocalDate fromString(String value) { return value == null || value.isBlank() ? null : LocalDate.parse(value.strip()); }
@@ -64,50 +66,95 @@ public final class StatisticsPanel extends BorderPane implements AutoCloseable {
         occupancyPeriod.getItems().setAll(OccupancyPeriod.values()); occupancyPeriod.getSelectionModel().selectFirst(); occupancyPeriod.setId("occupancy-period");
         visitPeriod.getItems().setAll(VisitPeriod.values()); visitPeriod.getSelectionModel().selectFirst(); visitPeriod.setId("visit-period");
         generate.setId("generate-statistics"); dates.setId("statistics-run-dates");
-        var first = new FlowPane(9, 9, runs, zones, new Label("From (UTC)"), from, new Label("Through (UTC)"), through, generate, dates);
-        var second = new FlowPane(9, 9, new Label("Occupancy buckets"), occupancyPeriod, new Label("Terminal visits grouped by"), visitPeriod);
-        filters = new VBox(9, first, second);
+        generate.getStyleClass().add("ops-primary");
+        var first = new FlowPane(8, 8, new Label("Run"), runs, zones, new Label("From (UTC)"), from,
+                new Label("Through"), through, generate);
+        var second = new FlowPane(8, 8, new Label("Occupancy by"), occupancyPeriod,
+                new Label("Visits by"), visitPeriod, dates);
+        var optionsPane = new TitledPane("Grouping and date options", second);
+        optionsPane.setExpanded(false);
+        filters = new VBox(8, first, optionsPane);
         var metrics = new HBox(12, metric("Average parked occupancy", occupancyValue, capacity),
-                metric("Terminal visits (vehicles)", visitValue, new Label("Admitted arrivals in this period")),
+                metric("Terminal visits", visitValue, new Label("Admitted vehicles")),
                 metric("Entry → bay", entryValue, entryCount), metric("Bay → exit passage", exitValue, exitCount));
         snapshot.setWrapText(true); snapshot.getStyleClass().add("statistics-snapshot");
         feedback.setWrapText(true); feedback.getStyleClass().add("statistics-feedback");
-        var top = new VBox(10, heading, note, filters, metrics, snapshot, feedback); top.setPadding(new Insets(0, 0, 10, 0)); setTop(top);
+        for (Label line : List.of(snapshot, feedback)) {
+            line.managedProperty().bind(line.textProperty().isNotEmpty());
+        }
+        var top = new VBox(8, heading, filters, metrics, snapshot, feedback); top.setPadding(new Insets(0, 0, 10, 0)); setTop(top);
         timeAxis.setLabel("Virtual time (UTC)"); timeAxis.setForceZeroInRange(false);
         timeAxis.setTickLabelFormatter(new StringConverter<>() {
             @Override public String toString(Number value) { return TICK.format(Instant.ofEpochSecond(value.longValue())); }
             @Override public Number fromString(String value) { throw new UnsupportedOperationException(); }
         });
-        percentAxis.setLabel("Configured bays occupied (%)");
+        percentAxis.setLabel("Occupied (%)");
         occupancyChart.setAnimated(false); occupancyChart.setCreateSymbols(false); occupancyChart.setLegendVisible(false); occupancyChart.setMinHeight(100);
         occupancyChart.setId("occupancy-history-chart");
         visitsChart.setAnimated(false); visitsChart.setLegendVisible(false); visitsChart.setMinHeight(100); visitsChart.setId("terminal-visits-chart");
         visitsChart.getXAxis().setLabel("Terminal / hall"); visitsChart.getYAxis().setLabel("Admitted vehicle visits");
-        column(occupancyTable, "Bucket start (UTC)", 200, r -> time(r.start()));
-        column(occupancyTable, "Observed until (UTC)", 200, r -> time(r.end()));
-        column(occupancyTable, "Average occupancy", 145, r -> percentage(r.percent()));
-        column(occupancyTable, "Peak parked bays", 125, r -> Long.toString(r.peak()));
-        column(occupancyTable, "Occupied bay-hours", 160, r -> BigDecimal.valueOf(r.occupiedSeconds()).divide(BigDecimal.valueOf(3600), 4, RoundingMode.HALF_UP).toPlainString());
+        column(occupancyTable, "From (UTC)", 165, r -> time(r.start()));
+        column(occupancyTable, "Until (UTC)", 165, r -> time(r.end()));
+        column(occupancyTable, "Avg. occupancy", 110, r -> percentage(r.percent()));
+        column(occupancyTable, "Peak bays", 85, r -> Long.toString(r.peak()));
+        column(occupancyTable, "Bay-hours", 105, r -> BigDecimal.valueOf(r.occupiedSeconds()).divide(BigDecimal.valueOf(3600), 4, RoundingMode.HALF_UP).toPlainString());
         column(visitTable, "UTC period", 170, Visit::period); column(visitTable, "Terminal / hall", 200, Visit::terminal);
-        column(visitTable, "Admitted vehicle visits", 190, r -> Long.toString(r.count()));
+        column(visitTable, "Visits", 120, r -> Long.toString(r.count()));
         column(travelTable, "Completion date (UTC)", 190, Travel::period);
         column(travelTable, "Entry → bay samples", 170, r -> Long.toString(r.parkedSamples()));
         column(travelTable, "Average entry → bay", 190, r -> seconds(r.entryAverage()));
         column(travelTable, "Bay → exit samples", 170, r -> Long.toString(r.exitedSamples()));
         column(travelTable, "Average bay → exit", 190, r -> seconds(r.exitAverage()));
+        for (var table : List.of(occupancyTable, visitTable, travelTable)) table.getStyleClass().add("gate-table");
         occupancyTable.setMinHeight(95); visitTable.setMinHeight(95);
-        var occupancy = new SplitPane(occupancyChart, occupancyTable); occupancy.setOrientation(Orientation.VERTICAL); occupancy.setDividerPositions(.57);
-        var visits = new SplitPane(visitsChart, visitTable); visits.setOrientation(Orientation.VERTICAL); visits.setDividerPositions(.57);
+        var occupancy = reportSplit("Occupancy over time", occupancyChart, "Occupancy breakdown", occupancyTable);
+        var visits = reportSplit("Visits by terminal", visitsChart, "Visit breakdown", visitTable);
+        widthProperty().addListener((obs, old, width) -> {
+            orient(occupancy, width.doubleValue());
+            orient(visits, width.doubleValue());
+        });
         var travelNote = new Label("Completed trips only. Entry → bay is grouped by actual parking confirmation; bay → exit is grouped by actual barrier passage. Exit duration includes payment waiting. Pending trips are excluded.");
         travelNote.setWrapText(true); travelNote.getStyleClass().add("muted");
-        var travel = new VBox(12, travelNote, travelTable); VBox.setVgrow(travelTable, Priority.ALWAYS);
-        var tabs = new TabPane(new Tab("Occupancy history", occupancy), new Tab("Terminal visits", visits), new Tab("Travel times", travel));
-        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE); setCenter(tabs);
+        var travelBreakdown = OperationsView.section("Completed journeys", travelTable);
+        var travel = new VBox(12, travelNote, travelBreakdown);
+        VBox.setVgrow(travelBreakdown, Priority.ALWAYS);
+        var tabs = new TabPane(new Tab("Occupancy", occupancy), new Tab("Terminal visits", visits), new Tab("Travel times", travel));
+        tabs.getStyleClass().add("ops-tabs"); tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE); setCenter(tabs);
         var definitions = new Label("Occupancy counts actual bay presence, including recorded wrong-bay intervals; bookings and assigned arrivals are excluded. Capacity means configured bays. Terminal visits count admitted vehicle sessions, not individual passengers. Zone filters use physical bays for occupancy and assigned bays for visits / trip times.");
-        definitions.setWrapText(true); definitions.getStyleClass().add("muted"); definitions.setPadding(new Insets(9, 0, 0, 0)); setBottom(definitions);
+        definitions.setWrapText(true); definitions.getStyleClass().add("muted"); var definitionsPane = new TitledPane("How metrics are counted", definitions);
+        definitionsPane.setExpanded(false);
+        setBottom(definitionsPane);
         generate.setOnAction(e -> generate()); dates.setOnAction(e -> { runDates(); generate(); });
         runs.valueProperty().addListener((obs, old, run) -> { if (!updating && run != null) runDates(); });
         controls(false);
+    }
+
+    private static SplitPane reportSplit(String chartTitle, XYChart<?, ?> chart, String tableTitle, TableView<?> table) {
+        var split = new SplitPane(OperationsView.section(chartTitle, chartOrEmpty(chart)), OperationsView.section(tableTitle, table));
+        split.getStyleClass().add("statistics-split");
+        orient(split, 0);
+        return split;
+    }
+
+    private static void orient(SplitPane split, double width) {
+        boolean wide = width >= SIDE_BY_SIDE_WIDTH;
+        Orientation wanted = wide ? Orientation.HORIZONTAL : Orientation.VERTICAL;
+        if (split.getOrientation() != wanted) {
+            split.setOrientation(wanted);
+            split.setDividerPositions(wide ? .42 : .53);
+        }
+    }
+
+    private static StackPane chartOrEmpty(XYChart<?, ?> chart) {
+        var empty = new Label("No data for this selection");
+        empty.getStyleClass().add("muted");
+        chart.visibleProperty().bind(Bindings.isNotEmpty(chart.getData()));
+        chart.managedProperty().bind(chart.visibleProperty());
+        empty.visibleProperty().bind(chart.visibleProperty().not());
+        var body = new StackPane(chart, empty);
+        body.getStyleClass().add("ops-chart");
+        body.setMinHeight(100);
+        return body;
     }
 
     public void onShown() {
@@ -168,11 +215,13 @@ public final class StatisticsPanel extends BorderPane implements AutoCloseable {
             timeAxis.setTickUnit(Math.max(1, (report.until() - report.from()) / 6.0));
             var series = new XYChart.Series<Number, Number>();
             for (Occupancy row : report.occupancy()) if (row.percent() != null) series.getData().add(new XYChart.Data<>((row.start() + row.end()) / 2.0, row.percent()));
-            occupancyChart.getData().add(series);
+            if (!series.getData().isEmpty()) occupancyChart.getData().add(series);
         }
         visitsChart.getData().clear(); var terminals = new TreeMap<String, Long>();
         report.terminals().forEach(row -> terminals.merge(row.terminal(), row.count(), Long::sum));
-        var series = new XYChart.Series<String, Number>(); terminals.forEach((terminal, count) -> series.getData().add(new XYChart.Data<>(terminal, count))); visitsChart.getData().add(series);
+        var series = new XYChart.Series<String, Number>();
+        terminals.forEach((terminal, count) -> series.getData().add(new XYChart.Data<>(terminal, count)));
+        if (!series.getData().isEmpty()) visitsChart.getData().add(series);
     }
     private void error(long request, Exception error) {
         Platform.runLater(() -> { if (!closed && request == ticket) { controls(false); feedback.setText("Report unavailable: " + error.getMessage() + ". Previously displayed results have not been updated."); } });
@@ -180,7 +229,14 @@ public final class StatisticsPanel extends BorderPane implements AutoCloseable {
     private void controls(boolean loading) { busy = loading; filters.setDisable(loading); generate.setDisable(loading || runs.getValue() == null); dates.setDisable(loading || runs.getValue() == null); }
     private static VBox metric(String name, Label value, Label detail) {
         value.getStyleClass().add("statistics-value"); detail.getStyleClass().add("muted"); detail.setWrapText(true);
-        var box = new VBox(5, new Label(name), value, detail); box.getStyleClass().add("statistics-card"); box.setPrefWidth(300); HBox.setHgrow(box, Priority.ALWAYS); return box;
+        var heading = new Label(name);
+        heading.setWrapText(true);
+        var box = new VBox(3, heading, value, detail);
+        box.getStyleClass().add("statistics-card");
+        box.setMinWidth(0);
+        box.setPrefWidth(300);
+        HBox.setHgrow(box, Priority.ALWAYS);
+        return box;
     }
     private static <T> void column(TableView<T> table, String title, double width, Function<T, String> value) {
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN); table.setPlaceholder(new Label("No matching completed observations."));

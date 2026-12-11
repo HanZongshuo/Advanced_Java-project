@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.integration;
 
 import static org.example.settlement.Settlement.*;
@@ -5,13 +11,14 @@ import java.math.BigDecimal;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
+import org.example.persistence.SimulationView.Departure;
+import org.example.persistence.SimulationView.ExitFlow;
 import org.example.model.User.UserType;
 import org.example.settlement.*;
-import org.example.settlement.demo.DemoData;
 
 /** Exercises the actual airport event runner, on a separately owned integration-it database. */
-public final class LocalAirportIntegrationTest {
-    private static LocalIntegrationMain.Prepared prepared;
+public final class MiaAirportIntegrationTest {
+    private static MiaIntegrationFixture.Prepared prepared;
     private static SettlementService service;
     private static int sequence, scenarios, assertions;
     private static final String PREFIX = UUID.randomUUID().toString().substring(0, 7);
@@ -21,24 +28,42 @@ public final class LocalAirportIntegrationTest {
         String url = System.getenv("SETTLEMENT_TEST_URL"), directory = System.getenv("SETTLEMENT_TEST_DATADIR");
         if (directory == null || !java.nio.file.Path.of(directory).endsWith(java.nio.file.Path.of("target", "integration-it", "data")))
             throw new IllegalStateException("An explicit isolated integration-it directory is required");
-        prepared = LocalIntegrationMain.prepare(url, directory);
+        prepared = MiaIntegrationFixture.prepare(url, directory);
         try (var playback = prepared.repository().openPlayback(prepared.airport(), true)) { }
-        prepared = LocalIntegrationMain.prepare(url, directory);
-        service = new SettlementService(prepared.repository()::openConnection, "DEMO", PaymentGateway.simulated());
-        test("actual EXIT waits on unpaid/declined invoice, then records source and gate passage once", LocalAirportIntegrationTest::ordinary);
-        test("subscription parking debit and digital fine both required by actual EXIT", LocalAirportIntegrationTest::subscription);
-        test("staff source departure accrues monthly parking and successful batch collects it", LocalAirportIntegrationTest::staff);
-        test("staff immediate fine blocks departure until paid", LocalAirportIntegrationTest::staffFine);
-        test("covered professional passes; unknown over-limit invoice stays inside", LocalAirportIntegrationTest::professional);
-        test("waiting at payment terminal does not become a travel-to-exit timeout", LocalAirportIntegrationTest::waitingTimeout);
-        test("source update failure rolls back gate passage and checkpoint; reopen retries safely", LocalAirportIntegrationTest::rollback);
-        test("payment concurrent with airport event converges to one charge and one passage", LocalAirportIntegrationTest::concurrent);
-        System.out.println("PASS local airport integration: " + scenarios + " scenarios / " + assertions + " assertions");
+        prepared = MiaIntegrationFixture.prepare(url, directory);
+        check(prepared.airport().airportId().equals("MIA") && prepared.airport().spots().size() == 10_000,
+                "integration uses the normal MIA layout");
+        service = new SettlementService(prepared.repository()::openConnection, prepared.airport().airportId(), PaymentGateway.simulated());
+        test("actual EXIT waits on unpaid/declined invoice, then records source and gate passage once", MiaAirportIntegrationTest::ordinary);
+        test("subscription parking debit and digital fine both required by actual EXIT", MiaAirportIntegrationTest::subscription);
+        test("staff source departure accrues monthly parking and successful batch collects it", MiaAirportIntegrationTest::staff);
+        test("staff immediate fine blocks departure until paid", MiaAirportIntegrationTest::staffFine);
+        test("covered professional passes; unknown over-limit invoice stays inside", MiaAirportIntegrationTest::professional);
+        test("waiting at payment terminal does not become a travel-to-exit timeout", MiaAirportIntegrationTest::waitingTimeout);
+        test("source update failure rolls back gate passage and checkpoint; reopen retries safely", MiaAirportIntegrationTest::rollback);
+        test("payment concurrent with airport event converges to one charge and one passage", MiaAirportIntegrationTest::concurrent);
+        test("saved departure without an invoice receives one at exit", MiaAirportIntegrationTest::savedDeparture);
+        System.out.println("PASS MIA airport integration: " + scenarios + " scenarios / " + assertions + " assertions");
     }
+    private static void savedDeparture() throws Exception {
+        Fixture f = fixture(UserType.OCCASIONAL, 7200, false);
+        try (var c = prepared.repository().openConnection();
+             var q = c.prepareStatement("DELETE FROM parking_simulation.billing_invoice WHERE session_id=?")) {
+            q.setLong(1, f.id());
+            check(q.executeUpdate() == 1, "fixture simulates data from before invoice issuance");
+        }
+        advance(1);
+        check(state(f.id()).equals("LEFT_SPOT"), "restored departure waits for payment");
+        check(service.quote(f.id()).digitalDue().equals(amount("20.00")), "invoice uses the saved parking interval");
+        check(pay(f, Simulation.APPROVE).status() == Status.SUCCESS, "restored invoice can be paid");
+        advance(30);
+        check(state(f.id()).equals("EXITED") && count("settlement_exit", f.id()) == 1, "restored departure exits once");
+    }
+
     private static Fixture fixture(UserType type, long seconds, boolean subscription) throws Exception {
         String user = "INT-" + PREFIX + "-" + (++sequence);
         try (var c = prepared.repository().openConnection()) {
-            return new Fixture(LocalIntegrationMain.sample(c, prepared.airport(), user, user, type, seconds, subscription, sequence), user);
+            return new Fixture(MiaIntegrationFixture.sample(c, prepared.airport(), user, user, type, seconds, subscription, sequence), user);
         }
     }
     private static String key() { return UUID.randomUUID().toString(); }
@@ -63,10 +88,26 @@ public final class LocalAirportIntegrationTest {
         return service.payDigital(key(), f.id(), service.quote(f.id()).digitalDue(), Method.BANK_CARD, response);
     }
     private static void fine(Fixture f, String amount) throws Exception {
-        try (var c = prepared.repository().openConnection()) { DemoData.fine(c, f.id(), "PARKING_OVERTIME", amount(amount), "CNY", false); }
+        try (var c = prepared.repository().openConnection()) { SettlementTestData.fine(c, f.id(), "PARKING_OVERTIME", amount(amount), "CNY", false); }
     }
+    private static ExitFlow exitFlow(Long at) throws SQLException {
+        return prepared.repository().readSimulationView(prepared.airport().airportId(), at).exitFlow();
+    }
+
+    private static Departure departure(List<Departure> departures, Fixture fixture) {
+        return departures.stream().filter(d -> d.sessionId() == fixture.id()).findFirst().orElseThrow();
+    }
+
     private static void ordinary() throws Exception {
-        Fixture f = fixture(UserType.OCCASIONAL, 7200, false); advance(1);
+        Fixture f = fixture(UserType.OCCASIONAL, 7200, false);
+        long beforeGate;
+        try (var c = prepared.repository().openConnection()) { beforeGate = SettlementTestData.now(c); }
+        Departure driving = departure(exitFlow(null).enRoute(), f);
+        check(driving.gateArrivedAt() == null && driving.exitAt() > beforeGate, "departing vehicle starts in transit");
+        advance(1);
+        Departure waiting = departure(exitFlow(null).waiting(), f);
+        check(waiting.gateArrivedAt() == beforeGate + 1 && waiting.reason().contains("Digital payment"),
+                "exit display shows exact gate arrival and payment hold");
         check(state(f.id()).equals("LEFT_SPOT") && count("settlement_exit", f.id()) == 0, "unpaid driver not exited");
         check(count("settlement_airport_gate", f.id()) == 1, "actual gate arrival persisted");
         check(pay(f, Simulation.DECLINE).status() == Status.DECLINED, "decline recorded"); advance(30);
@@ -76,6 +117,13 @@ public final class LocalAirportIntegrationTest {
         check(service.payDigital(key, f.id(), amount("20.00"), Method.BANK_CARD, Simulation.APPROVE).equals(paid), "same request receipt reused");
         advance(30);
         check(state(f.id()).equals("EXITED") && count("settlement_exit", f.id()) == 1, "source and gate both exited");
+        Departure passed = departure(exitFlow(null).recent(), f);
+        check(passed.exitAt() > waiting.gateArrivedAt() && passed.gateArrivedAt().equals(waiting.gateArrivedAt()),
+                "exit display preserves the complete drive and wait timeline");
+        check(departure(exitFlow(beforeGate).enRoute(), f).exitAt() == waiting.gateArrivedAt(),
+                "historical transit does not use the later retry time");
+        check(departure(exitFlow(waiting.gateArrivedAt()).waiting(), f).sessionId() == f.id(),
+                "replay preserves the historical exit queue after payment");
         try (var c = prepared.repository().openConnection(); var q = c.prepareStatement("""
                 SELECT e.processed,s.exited_at=x.passed_at FROM parking_simulation.sim_session s
                 JOIN parking_simulation.sim_event e ON e.run_id=s.run_id AND e.reference_number=s.arrival_number AND e.event_type='EXIT'
@@ -96,12 +144,12 @@ public final class LocalAirportIntegrationTest {
     private static void staff() throws Exception {
         long id;
         try (var c = prepared.repository().openConnection(); var q = c.createStatement();
-             var r = q.executeQuery("SELECT session_id FROM parking_simulation.sim_session WHERE run_id=" + DemoData.run(c) + " AND plate='LOCAL-003'")) { r.next(); id = r.getLong(1); }
+             var r = q.executeQuery("SELECT session_id FROM parking_simulation.sim_session WHERE run_id=" + SettlementTestData.run(c) + " AND plate='MIA-TEST-003'")) { r.next(); id = r.getLong(1); }
         check(state(id).equals("EXITED"), "staff exits on accrued monthly account");
         var quote = service.quote(id); check(quote.monthlyPosted() && quote.monthlyPaid(), "closed previous month automatically collected");
         Result batch = service.debitMonth(key(), quote.userId(), quote.billingMonth(), quote.currency(), Simulation.APPROVE);
         check(batch.status() == Status.NOTHING_DUE && service.quote(id).monthlyPaid(), "manual replay does not collect the month twice");
-        var queries = new SettlementQueries(prepared.repository()::openConnection, "DEMO");
+        var queries = new SettlementQueries(prepared.repository()::openConnection, "MIA");
         String receipt;
         try (var c = prepared.repository().openConnection(); var q = c.prepareStatement("SELECT paid_operation FROM parking_simulation.settlement_monthly_entry WHERE session_id=?")) {
             q.setLong(1, id); try (var r = q.executeQuery()) { r.next(); receipt = r.getString(1); }
@@ -125,7 +173,7 @@ public final class LocalAirportIntegrationTest {
         try (var c = prepared.repository().openConnection(); var q = c.prepareStatement("""
                 INSERT INTO parking_simulation.sim_compliance_event(run_id,executes_at,event_type,reference_number)
                 SELECT run_id,?,'CHECK_EXIT',arrival_number FROM parking_simulation.sim_session WHERE session_id=?
-                """)) { q.setLong(1, DemoData.now(c) + 2); q.setLong(2, f.id()); q.executeUpdate(); }
+                """)) { q.setLong(1, SettlementTestData.now(c) + 2); q.setLong(2, f.id()); q.executeUpdate(); }
         advance(3);
         try (var c = prepared.repository().openConnection(); var q = c.prepareStatement("""
                 SELECT COUNT(*) FROM parking_simulation.sim_violation v JOIN parking_simulation.sim_session s

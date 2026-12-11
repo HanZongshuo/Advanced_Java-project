@@ -6,8 +6,8 @@ try {
     $taskClasses=Join-Path $taskSettlementRoot 'target\statistics-test-classes'
     New-Item -ItemType Directory -Path $taskClasses -Force | Out-Null
     try {
-        $taskSources=@(Get-ChildItem src\main\java -Recurse -Filter '*.java' | ForEach-Object FullName)
-        & javac -encoding UTF-8 --release 21 --module-path $taskDependencies.Modules --add-modules javafx.controls -d $taskClasses $taskSources src\test\java\org\example\statistics\StatisticsCalculatorTest.java src\test\java\org\example\statistics\StatisticsIntegrationTest.java
+        $taskSources=@(Get-ChildItem src\main\java,src\test\java -Recurse -Filter '*.java' | ForEach-Object FullName)
+        & javac -encoding UTF-8 --release 21 --module-path $taskDependencies.Modules --add-modules javafx.controls -d $taskClasses $taskSources
         if ($LASTEXITCODE -ne 0) { throw 'Statistics compilation failed.' }
         & java -cp $taskClasses org.example.statistics.StatisticsCalculatorTest 2>&1 | Tee-Object -FilePath (Join-Path $taskRuntime 'statistics-calculator-results.log')
         if ($LASTEXITCODE -ne 0) { throw 'Statistics calculation verification failed.' }

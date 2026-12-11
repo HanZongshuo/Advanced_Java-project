@@ -1,10 +1,9 @@
 # 历史统计报表
 
-本模块在本地联动副本 `D:\javacode\javahomework\Advanced_Java-payment-integration-20261208` 开发。队友原目录和独立支付实验目录未修改；本轮交付分支为 `codex/parking-operations-20261209`。
+从 `org.example.Main` 启动 MIA，在 **Statistics** 查看报表。
 
 ## 操作
 
-双击 `local-integration.cmd` 打开机场仪表盘，选择新增的 **Statistics**。
 
 1. 选择 **Run #**、分区（或 **All zones**）、UTC起止日期。
 2. **Occupancy buckets** 可选 `HOUR` / `DAY`；**Terminal visits grouped by** 可选 `DAY` / `MONTH`。
@@ -60,5 +59,5 @@
 
 新增13组场景、47项断言通过：8组手算样例／28项断言，5组真实MySQL源数据查询／19项断言。
 覆盖整体及分区容量、按实际时长加权、跨日、边界秒、错停迁移、重叠合并、日／月访问量、有效样本、空结果、机场／布局／批次隔离、历史基线以及查询前后原数据不变。
-MySQL测试使用副本的 `target/integration-it/data`、端口33315；先核验测试目录和所属标识，运行后停止测试服务器。不会写入演示服务器33314或原机场运行库。
+MySQL测试使用隔离的 `target/integration-it/data`、端口33315；先核验测试目录和所属标识，运行后停止测试服务器。MIA 运行库不参与测试。
 日志为 `target/integration-it/statistics-calculator-results.log` 和 `statistics-mysql-results.log`。

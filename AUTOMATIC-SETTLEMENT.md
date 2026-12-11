@@ -1,6 +1,6 @@
 # 自动订阅扣款与自动月结
 
-本功能在独立本地副本 `D:\javacode\javahomework\Advanced_Java-payment-integration-20261208` 开发，启动入口为 **local-integration.cmd**。使用纯 Java、JDBC 和 JavaFX；本轮交付分支为 `codex/parking-operations-20261209`，队友原目录及早期支付实验目录不变。
+从 `org.example.Main` 启动 MIA，在 **Bills → Open payment / exit** 查看结算。
 
 ## 已实现的行为
 
@@ -21,14 +21,13 @@
 
 ## 页面操作
 
-1. 运行 **local-integration.cmd**，在 **Bills** 选择账单，点击 **Open payment / exit**。
+1. 在 MIA 仪表盘在 **Bills** 选择账单，点击 **Open payment / exit**。
 2. 新增英文 **Automatic collection** 页，查看本机场当前批次最近100条自动任务、下次尝试时间、失败次数、操作编号和原因。完整收据仍在 **Settlement history**，员工逐笔月账在 **Monthly ledger**。
 3. **Subscription bank / Monthly bank** 可分别选择 `APPROVE`、`DECLINE`、`ERROR`、`DECLINE_ONCE`、`ERROR_ONCE`，点击 **Save bank simulation** 保存当前批次的后续模拟行为。
 4. `DECLINE_ONCE / ERROR_ONCE` 表示本批扣款第一次失败，下一次重试批准。完成后新补充批次重新从第一次开始；手动恢复 REVIEW 任务也重新开始计算连续失败次数。
 5. 关闭结算窗口，在机场使用 **Play / Step** 推进虚拟时间。普通订阅车辆到达出口后会自动扣费；月结到期时自动执行。结算窗口打开时机场暂停，因此保存模拟设置本身不会执行扣款。
 6. REVIEW 任务可选中后点击 **Retry selected REVIEW job**；该按钮只排入任务，仍需推进机场虚拟时间才能执行。原支付页保留 **Manual subscription retry / Manual monthly collection** 作为人工补救，系统会核对当前余额，避免和自动任务重复收款。
 
-演示可搜索 `LOCAL-002`：若尚未结清，推进至其出口事件即可自动扣费、出场；已经成功收取的账单不会为再次演示而重置。
 当前月账会在页中显示实际下一次 UTC 跨月时间。完整跨月、失败与恢复场景可直接运行下方测试，无须在界面等待一个现实月份。
 
 ## 配置与隔离
@@ -56,7 +55,5 @@
 
 运行 **automatic-settlement-test.cmd**，已通过17组场景、75项断言。
 覆盖普通订阅全自动出场、罚款分离、拒付与错误重试、上限与人工恢复、人工／自动并发、资格拦截、原出口失败共同回滚、提交前／后强制终止 JVM、精确月界、合并与补充批次、月结重试、逾期恢复、月账不一致拦截、只读查询和机场／批次隔离。
-测试使用本副本独占的 `target/integration-it/data`、回环端口33315，结束后停止测试库；不会写入界面的演示库33314。
+测试使用隔离的 `target/integration-it/data`、回环端口33315，结束后停止测试库；MIA 运行库不参与测试。
 与 `local-integration-test.cmd`、`maintenance-test.cmd`、`statistics-test.cmd` 共用测试实例，须顺序运行。支付独立回归入口为 `settlement-test.cmd`。
-
-界面现场验证：`LOCAL-002` 未点击付款按钮，已在原出口自动扣16元并出场，任务为 DONE／SUCCESS，收据为 `AUTO-8-1`。`LOCAL-AIRPORT`、`LOCAL-AIRLINE` 两笔2026年11月未结月账也在首次推进时自动补扣；当前2026年12月月账显示2027年1月1日00:00 UTC排期。验证后机场暂停，银行模拟保持 APPROVE。

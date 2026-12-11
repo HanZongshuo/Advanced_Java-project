@@ -58,12 +58,7 @@ public final class SimulationRunner {
 
     public Playback open(Connection connection, AirportConfiguration airport, boolean newRun)
             throws IOException, SQLException {
-        createSchema(connection);
-        BillingSchema.initialize(connection);
-        if (org.example.security.SecuritySchema.enabled()) org.example.security.SecuritySchema.initialize(connection);
-        if (org.example.security.AccessibilitySchema.enabled()) org.example.security.AccessibilitySchema.initialize(connection);
-        if (org.example.maintenance.MaintenanceSchema.enabled()) org.example.maintenance.MaintenanceSchema.initialize(connection);
-        if (org.example.settlement.AirportExitIntegration.enabled()) org.example.settlement.SettlementSchema.initialize(connection);
+        initializeSchema(connection);
         BillingService billing = new BillingService(TariffPolicy.loadDefault());
         lockLayout(connection, airport.airportId());
         if (newRun) allowMultipleRuns(connection);
@@ -267,6 +262,15 @@ public final class SimulationRunner {
             insert.setLong(2, runId);
             insert.executeUpdate();
         }
+    }
+
+    public static void initializeSchema(Connection connection) throws IOException, SQLException {
+        createSchema(connection);
+        BillingSchema.initialize(connection);
+        if (org.example.security.SecuritySchema.enabled()) org.example.security.SecuritySchema.initialize(connection);
+        if (org.example.security.AccessibilitySchema.enabled()) org.example.security.AccessibilitySchema.initialize(connection);
+        if (org.example.maintenance.MaintenanceSchema.enabled()) org.example.maintenance.MaintenanceSchema.initialize(connection);
+        if (org.example.settlement.AirportExitIntegration.enabled()) org.example.settlement.SettlementSchema.initialize(connection);
     }
 
     static void createSchema(Connection connection) throws IOException, SQLException {
@@ -620,7 +624,7 @@ public final class SimulationRunner {
             insert.setString(8, driver.subscriptionNumber());
             insert.setBoolean(9, request.subscriptionValid());
             insert.setString(10, driver.plate());
-            insert.setString(11, driver.vehicleType().name());
+            insert.setString(11, request.vehicleType().name());
             insert.setInt(12, request.size().widthCm());
             insert.setInt(13, request.size().lengthCm());
             insert.setInt(14, request.size().maxHeightCm());

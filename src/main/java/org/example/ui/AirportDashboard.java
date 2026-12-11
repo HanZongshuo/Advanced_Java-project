@@ -1,8 +1,8 @@
 /*
-*Team members:
-* Zongshuo Han 2026248002
-* Yuxuan Ma 2026248004
-* Qing Wang 2026248075
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
  */
 package org.example.ui;
 
@@ -34,6 +34,8 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
@@ -84,6 +86,8 @@ public final class AirportDashboard {
     private final ToggleButton replayTab = new ToggleButton("Replay");
     private final ToggleButton gateTab = new ToggleButton("Gate");
     private final GatePanel gatePanel;
+    private final DeparturePanel departurePanel = new DeparturePanel(this::openSettlementForSession);
+    private final TabPane gateViews = new TabPane();
     private final ToggleButton settingsTab = new ToggleButton("User settings");
     private final ScenarioPanel scenarioPanel;
     private final ChoiceBox<Long> replayRuns = new ChoiceBox<>();
@@ -109,6 +113,7 @@ public final class AirportDashboard {
     private final ProgressBar overallProgress = new ProgressBar(0);
     private final Label overviewCounts = new Label();
     private final Label departingNow = new Label();
+    private final Label waitingAtExit = new Label();
     private final Label exitedTotal = new Label();
     private final Label rejectedTotal = new Label();
     private final VBox rejectionFeed = new VBox(6);
@@ -125,7 +130,6 @@ public final class AirportDashboard {
     private final VBox categories = new VBox(8);
     private final VBox alerts = new VBox(6);
     private final VBox securityFeed = new VBox(6);
-    private final ChoiceBox<SimulationView.SecurityRecipient> securityRecipient = new ChoiceBox<>();
     private final ChoiceBox<String> zonePicker = new ChoiceBox<>();
     private final ChoiceBox<LaneGroup> lanePicker = new ChoiceBox<>();
     private final TextField search = new TextField();
@@ -183,6 +187,12 @@ public final class AirportDashboard {
                 new org.example.security.AccessibilityService(repository::openConnection,airport.airportId()), () -> request(Request.REFRESH));
         gateForecast = new GateForecast(airport);
         gatePanel = new GatePanel(airport, () -> request(Request.REFRESH));
+        gateViews.getTabs().setAll(new Tab("Arrivals", gatePanel), new Tab("Departures", departurePanel));
+        gateViews.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        gateViews.getStyleClass().add("ops-tabs");
+        gateViews.getSelectionModel().selectedIndexProperty().addListener((obs, old, index) -> {
+            if (screen == Screen.GATE) request(Request.REFRESH);
+        });
         scenarioPanel = new ScenarioPanel(airport, this::saveScenario);
         selectedZone = airport.zones().keySet().iterator().next();
         var initial = new LinkedHashMap<String, SpotStatus>();
@@ -216,7 +226,7 @@ public final class AirportDashboard {
         var scene = new Scene(root, 1440, 900);
         scene.getStylesheets().add(Objects.requireNonNull(
                 AirportDashboard.class.getResource("/parking-dashboard.css")).toExternalForm());
-        stage.setTitle(airport.airportId() + " Parking" + (org.example.settlement.AirportExitIntegration.enabled() ? " — LOCAL INTEGRATION COPY" : ""));
+        stage.setTitle(airport.airportId() + " Parking");
         stage.setMinWidth(1000);
         stage.setMinHeight(680);
         stage.setScene(scene);
@@ -332,23 +342,26 @@ public final class AirportDashboard {
     private Node buildOverview() {
         departingNow.setId("departing-count");
         departedStyle(departingNow);
+        departedStyle(waitingAtExit);
         exitedTotal.setId("exited-count");
         departedStyle(exitedTotal);
         rejectedTotal.setId("space-rejected-count");
         departedStyle(rejectedTotal);
-        var movement = new HBox(18, movementMetric("To exit", departingNow),
-                movementMetric("Exited this run", exitedTotal),
-                movementMetric("Rejected: no suitable space", rejectedTotal), stretch());
+        var movement = new FlowPane(18, 8, movementMetric("Driving to exit", departingNow),
+                movementMetric("Waiting at exit", waitingAtExit), movementMetric("Exited this run", exitedTotal),
+                movementMetric("No suitable space", rejectedTotal));
+        var openDepartures = new Button("View departures");
+        openDepartures.setOnAction(event -> {
+            gateViews.getSelectionModel().select(1);
+            showScreen(Screen.GATE);
+        });
         movement.getStyleClass().add("movement-stats");
         exitFeed.setId("exit-feed");
         rejectionFeed.setId("space-rejection-feed");
         var summary = card(sectionTitle("Airport map"), airportMap, legend(), movement,
-                sectionTitle("Recent space rejections"), rejectionFeed, sectionTitle("Exit activity"), exitFeed);
-        securityRecipient.getItems().setAll(SimulationView.SecurityRecipient.values());
-        securityRecipient.getSelectionModel().selectFirst();
-        securityRecipient.valueProperty().addListener((obs, previous, selected) -> renderSecurity());
+                sectionTitle("Recent space rejections"), rejectionFeed, sectionTitle("Exit activity"), exitFeed, openDepartures);
         securityFeed.setId("security-alert-feed");
-        var sidebar = new VBox(14, sectionCard("Security alerts", new VBox(8, securityRecipient, securityFeed)),
+        var sidebar = new VBox(14, sectionCard("Security alerts", securityFeed),
                 sectionCard("Occupancy by category", categories), sectionCard("Notifications", alerts));
         sidebar.setPrefWidth(330);
         sidebar.setMinWidth(280);
@@ -469,7 +482,7 @@ public final class AirportDashboard {
             case OVERVIEW -> { overviewTab.setSelected(true); page.setCenter(overview); }
             case ZONE -> { zoneTab.setSelected(true); page.setCenter(zone); }
             case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
-            case GATE -> { gateTab.setSelected(true); page.setCenter(gatePanel); }
+            case GATE -> { gateTab.setSelected(true); page.setCenter(gateViews); }
             case BILLS -> { billingTab.setSelected(true); page.setCenter(billingPanel); }
             case STATISTICS -> { statisticsTab.setSelected(true); page.setCenter(statisticsPanel); statisticsPanel.onShown(); }
             case MAINTENANCE -> { maintenanceTab.setSelected(true); page.setCenter(maintenancePanel); maintenancePanel.refresh(); }
@@ -569,7 +582,8 @@ public final class AirportDashboard {
         boolean readDraft = screen == Screen.SETTINGS && !scenarioPanel.loaded();
         boolean keepPlayback = live && playing;
         BillingView.Filter billingFilter = screen == Screen.BILLS ? billingPanel.filter() : null;
-        int gateMinutes = screen == Screen.GATE ? gatePanel.windowMinutes() : 0;
+        int gateMinutes = screen == Screen.GATE && gateViews.getSelectionModel().getSelectedIndex() == 0
+                ? gatePanel.windowMinutes() : 0;
         busy = true;
         worker.execute(() -> {
             SimulationView nextView = null;
@@ -727,6 +741,8 @@ public final class AirportDashboard {
             renderOverview(zones);
         } else if (screen == Screen.ZONE) {
             renderZone();
+        } else if (screen == Screen.GATE) {
+            departurePanel.update(view.exitFlow(), view.shownAt());
         } else if (screen == Screen.REPLAY) {
             replayMap.update(zones, selectedZone, view);
             renderReplay();
@@ -738,7 +754,8 @@ public final class AirportDashboard {
         var flow = view.exitFlow();
         departingNow.setText(String.format("%,d", flow.enRoute().size()));
         exitedTotal.setText(String.format("%,d", flow.exited()));
-        updateExitFeed(exitFeed, flow.enRoute(), flow.recent());
+        waitingAtExit.setText(String.format("%,d", flow.waiting().size()));
+        updateExitFeed(exitFeed, flow.enRoute(), flow.waiting(), flow.recent());
         renderSpaceRejections(view.rejectionFlow());
         var grouped = new EnumMap<Category, List<String>>(Category.class);
         for (ParkingSpot spot : airport.spots().values()) {
@@ -805,18 +822,13 @@ public final class AirportDashboard {
                 securityFeed.getChildren().add(warning);
             }
         }
-        for (var notice : securityUpdates) {
-            if (securityRecipient.getValue() == null || !notice.recipient().equals(securityRecipient.getValue().name())) continue;
+        for (var notice : securityUpdates.stream().map(CaseAlert::from).distinct().toList()) {
             var open = new Button("Case #" + notice.caseId() + " · " + notice.type().replace('_', ' ') + " · " + notice.state());
             open.setWrapText(true); open.setMaxWidth(Double.MAX_VALUE); open.setOnAction(event -> { securityPanel.openCase(notice.caseId()); showScreen(Screen.SECURITY); });
             var detail = new Label(notice.spot() + " · " + notice.actor() + "\n" + notice.message() + "\n" + CLOCK.format(Instant.ofEpochSecond(notice.at())));
             detail.setWrapText(true); detail.getStyleClass().add("muted"); securityFeed.getChildren().add(new VBox(3, open, detail));
         }
-        for (var notice : view.security().notices()) {
-            if (notice.recipient() != securityRecipient.getValue()) {
-                continue;
-            }
-            var violation = notice.violation();
+        for (var violation : view.security().notices().stream().map(notice -> notice.violation()).distinct().toList()) {
             var label = new Label(violation.type().label() + "  ·  " + violation.plate());
             label.setWrapText(true);
             label.getStyleClass().add(violation.type() == ParkingViolation.UNAUTHORIZED_PARKING
@@ -919,12 +931,13 @@ public final class AirportDashboard {
         var flow = view.exitFlow();
         var spotIds = new HashSet<>(layout.spotIds());
         var leavingZone = flow.enRoute().stream().filter(vehicle -> spotIds.contains(vehicle.spotId())).toList();
+        var waiting = flow.waiting().stream().filter(vehicle -> spotIds.contains(vehicle.spotId())).toList();
         var recent = flow.recent().stream().filter(vehicle -> spotIds.contains(vehicle.spotId())).toList();
         zoneSummary.setText(String.format("%,d parked / %,d spaces   ·   %,d arriving   ·   %,d booked   ·   %,d to exit"
                         + "   ·   %s   ·   +%d s to bay   ·   %s",
-                count.parked(), count.capacity(), count.reserved(), count.booked(), leavingZone.size(), zoneLevel(count),
+                count.parked(), count.capacity(), count.reserved(), count.booked(), leavingZone.size() + waiting.size(), zoneLevel(count),
                 trafficDelay(count), String.join(", ", layout.terminalIds().stream().sorted().toList())));
-        updateExitFeed(zoneExitFeed, leavingZone, recent);
+        updateExitFeed(zoneExitFeed, leavingZone, waiting, recent);
         if (selectedSpot != null && !layout.spotIds().contains(selectedSpot)) {
             selectedSpot = null;
         }
@@ -964,10 +977,11 @@ public final class AirportDashboard {
     }
 
     private void updateExitFeed(VBox feed, List<SimulationView.Departure> leaving,
-            List<SimulationView.Departure> recent) {
+            List<SimulationView.Departure> waiting, List<SimulationView.Departure> recent) {
         feed.getChildren().clear();
-        leaving.stream().limit(4).forEach(departure -> feed.getChildren().add(departureLine(departure, true)));
-        recent.stream().limit(4).forEach(departure -> feed.getChildren().add(departureLine(departure, false)));
+        waiting.stream().limit(4).forEach(departure -> feed.getChildren().add(departureLine(departure)));
+        leaving.stream().limit(4).forEach(departure -> feed.getChildren().add(departureLine(departure)));
+        recent.stream().limit(4).forEach(departure -> feed.getChildren().add(departureLine(departure)));
         if (feed.getChildren().isEmpty()) {
             var empty = new Label("No exit activity at this time");
             empty.getStyleClass().add("muted");
@@ -975,11 +989,15 @@ public final class AirportDashboard {
         }
     }
 
-    private static Node departureLine(SimulationView.Departure departure, boolean enRoute) {
-        var status = new Label(enRoute ? "To exit" : "Exited");
-        status.getStyleClass().add(enRoute ? "flow-en-route" : "flow-exited");
+    private static Node departureLine(SimulationView.Departure departure) {
+        var status = new Label(departure.stage().label());
+        status.getStyleClass().add(switch (departure.stage()) {
+            case DRIVING -> "flow-en-route";
+            case WAITING -> "alert-warning";
+            case EXITED -> "flow-exited";
+        });
         var identity = new Label(departure.plate() + "  ·  " + departure.spotId());
-        var timestamp = new Label((enRoute ? "ETA " : "") + EVENT_TIME.format(Instant.ofEpochSecond(departure.exitAt())));
+        var timestamp = new Label((departure.stage() == SimulationView.ExitStage.DRIVING ? "ETA " : "") + EVENT_TIME.format(Instant.ofEpochSecond(departure.exitAt())));
         timestamp.getStyleClass().add("muted");
         var row = new HBox(10, status, identity, stretch(), timestamp);
         row.getStyleClass().add("exit-row");
@@ -1149,11 +1167,17 @@ public final class AirportDashboard {
     }
 
     private void openSettlement(org.example.billing.Invoice invoice) {
+        openSettlementForSession(invoice == null ? null : invoice.context().sessionId());
+    }
+
+    private void openSettlementForSession(Long session) {
         if (replayAt != null) { issue.setText("Return to live mode before opening payment."); return; }
+        if (view.liveAt() == null) { issue.setText("Start the airport simulation before opening payment."); return; }
         playing = false; play.setText("Play");
         if (paymentStage != null) paymentStage.close();
         paymentStage = org.example.settlement.ui.SettlementApp.openPayment(root.getScene().getWindow(),
-                repository::openConnection, airport.airportId(), invoice.context().sessionId(), () -> request(Request.REFRESH));
+                repository::openConnection, airport.airportId(), session,
+                () -> request(Request.REFRESH));
         paymentStage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> request(Request.REFRESH));
     }
 
@@ -1275,6 +1299,13 @@ public final class AirportDashboard {
             return assignment.plate() + "   ·   " + spotId + "   ·   " + statusText(assignment.status());
         }
     }
+    private record CaseAlert(long caseId, long at, String type, String actor, String spot, String state, String message) {
+        private static CaseAlert from(org.example.security.SecurityOperations.Notice notice) {
+            return new CaseAlert(notice.caseId(), notice.at(), notice.type(), notice.actor(),
+                    notice.spot(), notice.state(), notice.message());
+        }
+    }
+
     private enum Screen { OVERVIEW, ZONE, REPLAY, GATE, BILLS, STATISTICS, MAINTENANCE, SECURITY, SETTINGS }
     private enum Category {
         STANDARD("Standard cars"), MOTORCYCLE("Motorcycles"), AIRPORT("Airport staff"),

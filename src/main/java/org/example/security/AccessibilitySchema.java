@@ -12,7 +12,7 @@ import java.sql.*;
 
 public final class AccessibilitySchema {
     private AccessibilitySchema() { }
-    public static boolean enabled(){return Boolean.getBoolean("parking.localAccessibility");}
+    public static boolean enabled(){return Boolean.parseBoolean(System.getProperty("parking.localAccessibility", "true"));}
     public static void initialize(Connection c)throws SQLException,IOException{
         if(!c.getAutoCommit())throw new SQLException("Initialize accessibility tables outside transactions");
         try(var input=AccessibilitySchema.class.getResourceAsStream("/accessibility-schema.sql");var q=c.createStatement()){

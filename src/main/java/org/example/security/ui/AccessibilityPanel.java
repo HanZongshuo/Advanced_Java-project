@@ -9,6 +9,7 @@ package org.example.security.ui;
 import static org.example.security.SecurityOperations.*;
 import org.example.security.*;
 import org.example.security.Accessibility.*;
+import org.example.ui.OperationsView;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -32,7 +33,7 @@ final class AccessibilityPanel extends BorderPane implements AutoCloseable {
     private final TableView<Permit> permits=new TableView<>();
     private final TextField session=new TextField(),registeredPlate=new TextField(),caseId=new TextField(),presented=new TextField(),reference=new TextField(),days=new TextField("30");
     private final TextArea note=new TextArea(),permitNote=new TextArea(),history=new TextArea();
-    private final Label summary=new Label(),feedback=new Label(),vehicleInfo=new Label("Select a parked vehicle"),caseInfo=new Label("Open an accessibility case from Cases & handling");
+    private final Label summary=new Label(),feedback=new Label(),vehicleInfo=new Label("Select a parked vehicle"),caseInfo=new Label("Open an accessibility case from Cases");
     private final Button refresh=new Button("Refresh accessibility"),report=new Button("Report for inspection"),inspect=new Button("Record field check"),
             review=new Button("Review finding / confirm fine"),dismiss=new Button("Resolve inconclusive departed case"),load=new Button("Load case"),back=new Button("Open case workflow"),grant=new Button("Issue for session"),preregister=new Button("Issue for registered plate"),revoke=new Button("Revoke selected permit");
     private long run=-1;
@@ -41,10 +42,9 @@ final class AccessibilityPanel extends BorderPane implements AutoCloseable {
     private Check latest;
     AccessibilityPanel(AccessibilityService service,SecurityService security,Supplier<Actor> actor,Runnable changed,LongConsumer openCase){
         this.service=service;this.security=security;this.actor=actor;this.changed=changed;this.openCase=openCase;setPadding(new Insets(12));
-        var hint=label("Fictional permit registry · Patrol reports → assigned patrol checks credentials → control center reviews. Pending inspections hold exit; confirmed fines require digital payment.");
-        feedback.setWrapText(true);setTop(new VBox(8,hint,new HBox(10,refresh,summary),feedback));
+        feedback.setWrapText(true);setTop(new VBox(8,new HBox(10,refresh,summary),feedback));
         column(vehicles,"Observed bay",140,Vehicle::spot);column(vehicles,"Plate",130,Vehicle::plate);column(vehicles,"User",150,Vehicle::user);
-        vehicles.setId("accessibility-vehicles");vehicles.setPlaceholder(label("No currently parked vehicles observed in accessibility bays"));
+        vehicles.setId("accessibility-vehicles");vehicles.getStyleClass().add("gate-table");vehicles.setPlaceholder(label("No currently parked vehicles observed in accessibility bays"));
         vehicles.getSelectionModel().selectedItemProperty().addListener((o,old,v)->{if(v!=null){session.setText(Long.toString(v.session()));vehicleInfo.setText(v.spot()+" · "+v.plate()+"\nUser: "+v.user()+" · Session #"+v.session());}buttons();});
         caseId.setPromptText("Case ID");caseId.setId("accessibility-case-id");presented.setPromptText("Presented permit reference (blank = none reported)");presented.setId("accessibility-presented-permit");
         note.setPromptText("Required field observation or control-center review note (1–500 characters)");note.setWrapText(true);note.setPrefRowCount(3);note.setId("accessibility-field-note");
@@ -52,18 +52,17 @@ final class AccessibilityPanel extends BorderPane implements AutoCloseable {
         var form=new VBox(9,vehicleInfo,report,new Separator(),new HBox(8,caseId,load,back),caseInfo,new Label("Presented credential"),presented,
                 new Label("Observation / review note"),note,new FlowPane(8,8,inspect,review,dismiss),new Label("Recent field checks for this case"),history);
         form.setPadding(new Insets(8));var scroll=new ScrollPane(form);scroll.setFitToWidth(true);scroll.setMinWidth(450);
-        var field=new SplitPane(vehicles,scroll);field.setDividerPositions(.46);
+        var field=new SplitPane(OperationsView.section("Parked vehicles", vehicles), OperationsView.section("Inspection", scroll));field.setDividerPositions(.46);
         column(permits,"Reference",140,Permit::reference);column(permits,"User / plate",180,p->p.user()+"\n"+p.plate());
         column(permits,"Valid until / revoked",200,p->time(p.until())+(p.revokedAt()==null?"":"\nRevoked "+time(p.revokedAt())));
-        permits.getSelectionModel().selectedItemProperty().addListener((o,a,b)->buttons());permits.setId("accessibility-permits");
+        permits.getSelectionModel().selectedItemProperty().addListener((o,a,b)->buttons());permits.setId("accessibility-permits");permits.getStyleClass().add("gate-table");
         session.setPromptText("Current-run session ID");session.setId("accessibility-permit-session");reference.setPromptText("Unique fictional reference, e.g. DEMO-ACCESS-01");reference.setId("accessibility-permit-reference");days.setId("accessibility-permit-days");
         registeredPlate.setPromptText("Registered plate, including vehicles not yet admitted");registeredPlate.setId("accessibility-registered-plate");
         permitNote.setPromptText("Required reason for issuing / revoking this demo permit");permitNote.setWrapText(true);permitNote.setPrefRowCount(3);permitNote.setId("accessibility-permit-note");
-        var registryForm=new VBox(9,label("CC-01 manages this local demo registry. Select a vehicle in Field inspections first, or enter a session ID. A request for an accessible bay is not proof of eligibility."),
-                new Label("Vehicle session ID"),session,new Label("Or registered plate (before entry)"),registeredPlate,new Label("New permit reference"),reference,new Label("Validity in virtual days (1–366)"),days,permitNote,new FlowPane(8,8,grant,preregister),revoke);
+        var registryForm=new VBox(9,new Label("Vehicle session ID"),session,new Label("Or registered plate (before entry)"),registeredPlate,new Label("New permit reference"),reference,new Label("Validity in virtual days (1–366)"),days,permitNote,new FlowPane(8,8,grant,preregister),revoke);
         registryForm.setPadding(new Insets(8));var registryScroll=new ScrollPane(registryForm);registryScroll.setFitToWidth(true);registryScroll.setMinWidth(400);
-        var registry=new SplitPane(permits,registryScroll);registry.setDividerPositions(.54);
-        var tabs=new TabPane(new Tab("Field inspections",field),new Tab("Demo permits",registry));tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
+        var registry=new SplitPane(OperationsView.section("Permits", permits), OperationsView.section("Manage permit", registryScroll));registry.setDividerPositions(.54);
+        var tabs=new TabPane(new Tab("Inspections",field),new Tab("Demo permits",registry));tabs.getStyleClass().add("ops-tabs");tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
         refresh.setOnAction(e->refresh());load.setOnAction(e->refresh());caseId.setOnAction(e->refresh());
         back.setOnAction(e->{if(selectedCase!=null)openCase.accept(selectedCase.id());});
         report.setOnAction(e->{Vehicle v=vehicles.getSelectionModel().getSelectedItem();if(v==null)return;Actor a=actor.get();String text=note.getText();long expected=run;
@@ -93,7 +92,7 @@ final class AccessibilityPanel extends BorderPane implements AutoCloseable {
                 permits.getItems().setAll(result.permits());selectedCase=loaded;latest=null;var text=new StringBuilder();
                 if(loaded!=null){caseInfo.setText("Case #"+loaded.id()+" · "+loaded.state()+" · Patrol: "+loaded.assigned()+"\n"+loaded.spot()+" · "+loaded.plate()+" · Revision "+loaded.revision());
                     for(Check check:caseChecks){if(latest==null)latest=check;text.append("Check #").append(check.id()).append(" · ").append(check.finding()).append(" · ").append(check.actor()).append("\n").append(time(check.at())).append("\n").append(check.explanation()).append("\n").append(check.evidence()).append("\nReview: ").append(check.reviewedAt()==null?"PENDING":check.reviewer()+" · "+time(check.reviewedAt())).append("\n\n");}
-                }else caseInfo.setText("Open an accessibility case from Cases & handling");
+                }else caseInfo.setText("Open an accessibility case from Cases");
                 history.setText(text.toString());history.positionCaret(0);summary.setText("Run #"+run+" · "+time(result.at())+" · Demo fine "+result.currency()+" "+result.fine()+" · "+result.policy());
                 busy=false;buttons();if(pending)refresh();
             });

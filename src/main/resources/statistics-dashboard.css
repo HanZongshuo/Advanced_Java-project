@@ -6,3 +6,5 @@
 .statistics-panel .chart-series-line { -fx-stroke: #168475; -fx-stroke-width: 2.5; }
 .statistics-panel .default-color0.chart-bar { -fx-bar-fill: #2470b3; }
 .statistics-panel .table-row-cell { -fx-cell-size: 34px; }
+.statistics-panel .statistics-split { -fx-background-color: transparent; -fx-padding: 0; }
+.statistics-panel .statistics-split > .split-pane-divider { -fx-background-color: transparent; -fx-padding: 4; }

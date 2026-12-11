@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import static org.example.security.SecurityOperations.*;
@@ -8,18 +14,18 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
-import org.example.integration.LocalIntegrationMain;
+import org.example.integration.MiaIntegrationFixture;
 import org.example.security.*;
 import org.example.security.Accessibility.*;
 import org.example.settlement.*;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 import org.example.model.ParkingSpot.*;
 
 /** Isolated real MySQL, patrol commands, original allocation and original airport EXIT events. */
 public final class AccessibilityIntegrationTest {
-    private static LocalIntegrationMain.Prepared prepared;
+    private static MiaIntegrationFixture.Prepared prepared;
     private static AccessibilityService access;
     private static SecurityService security;
     private static SettlementService settlement;
@@ -29,9 +35,9 @@ public final class AccessibilityIntegrationTest {
     public static void main(String[] args)throws Exception{
         String directory=System.getenv("SETTLEMENT_TEST_DATADIR");
         if(directory==null||!Path.of(directory).endsWith(Path.of("target","integration-it","data")))throw new IllegalStateException("Use the isolated integration-it server");
-        prepared=LocalIntegrationMain.prepare(System.getenv("SETTLEMENT_TEST_URL"),directory);
-        access=new AccessibilityService(prepared.repository()::openConnection,"DEMO");security=new SecurityService(prepared.repository()::openConnection,"DEMO");
-        settlement=new SettlementService(prepared.repository()::openConnection,"DEMO",PaymentGateway.simulated());
+        prepared=MiaIntegrationFixture.prepare(System.getenv("SETTLEMENT_TEST_URL"),directory);
+        access=new AccessibilityService(prepared.repository()::openConnection,"MIA");security=new SecurityService(prepared.repository()::openConnection,"MIA");
+        settlement=new SettlementService(prepared.repository()::openConnection,"MIA",PaymentGateway.simulated());
         test("demo permits bind user and plate, expire at the boundary and revoke durably",AccessibilityIntegrationTest::permits);
         test("registered vehicles can obtain a permit before their first parking session",AccessibilityIntegrationTest::preregister);
         test("expired and revoked presented permits can produce reviewed unauthorized findings",AccessibilityIntegrationTest::expired);
@@ -59,8 +65,8 @@ public final class AccessibilityIntegrationTest {
     private static void check(boolean value,String message){assertions++;if(!value)throw new AssertionError(message);}
     private static String key(){return UUID.randomUUID().toString();}
     private static Connection connect()throws SQLException{return prepared.repository().openConnection();}
-    private static long run()throws Exception{try(var c=connect()){return DemoData.run(c);}}
-    private static long now()throws Exception{try(var c=connect()){return DemoData.now(c);}}
+    private static long run()throws Exception{try(var c=connect()){return SettlementTestData.run(c);}}
+    private static long now()throws Exception{try(var c=connect()){return SettlementTestData.now(c);}}
     private static long number(String sql,Object...args)throws Exception{try(var c=connect();var q=c.prepareStatement(sql)){for(int i=0;i<args.length;i++)q.setObject(i+1,args[i]);try(var r=q.executeQuery()){r.next();return r.getLong(1);}}}
     private static String text(String sql,Object...args)throws Exception{try(var c=connect();var q=c.prepareStatement(sql)){for(int i=0;i<args.length;i++)q.setObject(i+1,args[i]);try(var r=q.executeQuery()){if(!r.next())throw new AssertionError("Missing fixture");return r.getString(1);}}}
     private static void sql(String sql,Object...args)throws Exception{try(var c=connect();var q=c.prepareStatement(sql)){for(int i=0;i<args.length;i++)q.setObject(i+1,args[i]);q.executeUpdate();}}
@@ -199,7 +205,7 @@ public final class AccessibilityIntegrationTest {
     }
     private static void scope()throws Exception{
         Fixture v=fixture();Case k=dispatch(v);inspect(k,"");long before=number("SELECT COUNT(*) FROM parking_simulation.accessibility_operation");
-        check(new AccessibilityService(prepared.repository()::openConnection,"DEMO").checks(run(),k.id()).size()==1,"service recreation restores evidence");
+        check(new AccessibilityService(prepared.repository()::openConnection,"MIA").checks(run(),k.id()).size()==1,"service recreation restores evidence");
         access.snapshot();access.checks(run(),k.id());check(number("SELECT COUNT(*) FROM parking_simulation.accessibility_operation")==before,"queries are read-only");
         boolean failed=false;try{new AccessibilityService(prepared.repository()::openConnection,"FOREIGN").snapshot();}catch(SQLException expected){failed=true;}check(failed,"foreign airport denied");
         try(var c=connect()){c.setAutoCommit(false);failed=false;try{AccessibilitySchema.initialize(c);}catch(SQLException expected){failed=true;}c.rollback();}check(failed,"schema cannot commit active transaction");
@@ -221,7 +227,7 @@ public final class AccessibilityIntegrationTest {
         Fixture v=fixture();var spot=prepared.airport().spots().get(v.spot());long flight=number("SELECT MIN(flight_id) FROM parking_simulation.sim_flight WHERE run_id=?",run());
         String terminal=text("SELECT terminal_id FROM parking_simulation.sim_flight WHERE flight_id=?",flight);
         var driver=new ArrivalSimulator.Driver(v.user(),"FICTIONAL",UserType.OCCASIONAL,true,v.plate(),VehicleType.CAR,null,0,Long.MAX_VALUE,false);
-        var request=new ArrivalSimulator.Request(driver,new Dimensions(180,450,160),new ArrivalSimulator.FlightChoice(flight,terminal,true,now()+3600,"FIXTURE"),false,false,false,true,3600,1,30);
+        var request=new ArrivalSimulator.Request(driver,new Dimensions(180,450,160),new ArrivalSimulator.FlightChoice(flight,terminal,true,now()+3600,"FIXTURE","TEST","JFK"),false,false,false,true,3600,1,30);
         var states=new HashMap<String,SpotStatus>();prepared.airport().spots().keySet().forEach(id->states.put(id,SpotStatus.UNAVAILABLE));states.put(v.spot(),SpotStatus.AVAILABLE);
         var allocator=new SpotAllocator(prepared.airport());
         check(allocator.recommend(request,now(),states,null,Set.of(),authorized(v,now()))==null,"request without credential cannot reserve accessible bay");

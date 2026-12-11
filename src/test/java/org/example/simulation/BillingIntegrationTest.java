@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
 
 import java.io.IOException;
@@ -27,6 +33,11 @@ public final class BillingIntegrationTest {
     public static void main(String[] args) throws Exception {
         if (URL == null) throw new IllegalStateException("Set MIA_BILLING_TEST_URL for an isolated test server");
         Class.forName("com.mysql.cj.jdbc.Driver");
+        // This suite exercises invoice issuance independently of the airport operations modules.
+        System.setProperty("parking.localSettlement", "false");
+        System.setProperty("parking.localMaintenance", "false");
+        System.setProperty("parking.localSecurityOperations", "false");
+        System.setProperty("parking.localAccessibility", "false");
         policy = TariffPolicy.loadDefault();
         if (args.length == 2 && args[0].startsWith("--crash-")) { crashWriter(args[0], Long.parseLong(args[1])); return; }
         initialize();
@@ -78,7 +89,7 @@ public final class BillingIntegrationTest {
     }
 
     private static AirportConfiguration seedLayout() throws IOException {
-        try (var input = BillingIntegrationTest.class.getResourceAsStream("/harbor-airport.xml")) {
+        try (var input = BillingIntegrationTest.class.getResourceAsStream("/mia-airport.xml")) {
             return new AirportLayoutGenerator().generate(new AirportXmlLoader().load(input));
         }
     }

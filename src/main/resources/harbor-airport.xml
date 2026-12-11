@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<airport xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:noNamespaceSchemaLocation="airport.xsd"
-         id="HIA" name="Harbor International Airport" terminalCount="3">
-    <zone id="EAST" lanes="5" spotsPerLane="20"/>
-    <zone id="NORTH" lanes="6" spotsPerLane="50"/>
-    <zone id="SOUTH" lanes="8" spotsPerLane="25"/>
-    <zone id="WEST" lanes="10" spotsPerLane="40"/>
-</airport>

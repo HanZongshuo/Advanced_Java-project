@@ -15,44 +15,57 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.TableCell;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 import org.example.model.AirportConfiguration;
 import org.example.simulation.GateForecast;
-import org.example.simulation.GateForecast.Vehicle;
-import org.example.simulation.GateForecast.Walk;
+import org.example.simulation.GateForecast.Journey;
+import org.example.simulation.GateForecast.Status;
 
 final class GatePanel extends VBox {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter FLIGHT_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
     private final ChoiceBox<Integer> window = new ChoiceBox<>();
-    private final TableView<Vehicle> vehicles = new TableView<>();
-    private final TableView<Walk> pedestrians = new TableView<>();
-    private final Label vehicleEmpty = new Label("No vehicles in this time window");
-    private final Label pedestrianEmpty = new Label("No pedestrian groups in this time window");
-    private final Label detailTitle = new Label("Selected vehicle");
-    private final Label subject = new Label();
-    private final Label path = new Label();
-    private final VBox reassignment = new VBox(2);
-    private final Label terminal = new Label();
-    private final Label eta = new Label();
-    private final Label etaTitle = new Label("ETA at bay (UTC)");
-    private final Label detailStatus = new Label();
+    private final TableView<Journey> journeys = new TableView<>();
+    private final Label empty = new Label();
+    private final Label subject = label("", "gate-subject");
+    private final Label user = label("", "gate-vehicle-dimensions");
+    private final Label vehicleType = new Label();
+    private final Label dimensions = label("", "gate-vehicle-dimensions");
+    private final Label status = new Label();
+    private final Label reassignment = label("", "gate-bay-before");
+    private final Leg drive = new Leg("Drive", "drive");
+    private final Leg park = new Leg("Park & get out", "park");
+    private final Label flightLabel = label("", "gate-flight-link");
+    private final Tooltip flightTooltip = new Tooltip();
+    private final Leg walk = new Leg("Walk to terminal", "walk", flightLabel);
+    private final String airportId;
     private final GateRouteMap map;
-    private final javafx.scene.shape.SVGPath icon = new javafx.scene.shape.SVGPath();
-    private static final String CAR_ICON = "M2 11 L5 4 H19 L22 11 V19 H19 V16 H5 V19 H2 Z M2 11 H22 M6 13 H8 M16 13 H18";
+    private final VBox details;
+    private final Label prompt = label("Select a vehicle to see its route", "gate-empty");
     private boolean refreshing;
 
     GatePanel(AirportConfiguration airport, Runnable refresh) {
         super(14);
         getStyleClass().add("gate-page");
         setId("gate-panel");
+        airportId = airport.airportId();
         map = new GateRouteMap(airport);
+        flightLabel.setId("gate-flight");
+        flightLabel.setMinHeight(USE_PREF_SIZE);
+        flightTooltip.setShowDelay(Duration.millis(250));
+        flightTooltip.setShowDuration(Duration.seconds(15));
+        flightLabel.setTooltip(flightTooltip);
+
         window.getItems().setAll(5, 15, 30);
         window.setConverter(new javafx.util.StringConverter<>() {
             @Override public String toString(Integer value) { return value == null ? "" : "Next " + value + " min"; }
@@ -60,102 +73,65 @@ final class GatePanel extends VBox {
         });
         window.setValue(15);
         window.valueProperty().addListener((obs, old, value) -> refresh.run());
-        var title = new Label("Gate arrivals");
-        title.getStyleClass().add("gate-page-title");
-        var heading = new HBox(18, title, window);
+        var forecastWindow = new HBox(8, label("Entry forecast", "gate-vehicle-dimensions"), window);
+        forecastWindow.setAlignment(Pos.CENTER_LEFT);
+        var heading = new HBox(18, label("Gate journeys", "gate-page-title"), forecastWindow);
         heading.setAlignment(Pos.CENTER_LEFT);
         getChildren().add(heading);
 
-        tableStyle(vehicles, "gate-vehicles", vehicleEmpty);
-        addColumn(vehicles, "Planned (UTC)", 95, v -> time(v.at()));
-        addColumn(vehicles, "Plate", 105, Vehicle::plate);
-        addColumn(vehicles, "Entry gate", 75, Vehicle::gate);
-        var bayColumn = addColumn(vehicles, "Suggested bay", 160,
-                v -> v.previous() != null ? bayText(v.previous().zone(), v.previous().id()) + " → " + currentBay(v)
-                        : v.bay() == null ? "—" : currentBay(v));
-        bayColumn.setCellFactory(column -> new TableCell<>() {
-            @Override protected void updateItem(String value, boolean empty) {
-                super.updateItem(value, empty);
-                var row = getIndex() >= 0 && getIndex() < vehicles.getItems().size()
-                        ? vehicles.getItems().get(getIndex()) : null;
-                boolean changed = !empty && row != null && row.previous() != null;
-                setText(empty || changed ? null : row != null && row.bay() == null ? "—" : value);
-                setGraphic(changed ? new VBox(0, previousBay(row), updatedBay(row)) : null);
-            }
+        journeys.setId("gate-journeys");
+        journeys.setPlaceholder(empty);
+        journeys.getStyleClass().add("gate-table");
+        journeys.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        journeys.setFixedCellSize(36);
+        addColumn("Plate", 130, Journey::plate);
+        addColumn("Next UTC", 90, j -> time(j.nextAt()));
+        addColumn("Bay", 94, j -> j.bay() == null ? "—" : j.bay());
+        addColumn("Terminal", 76, Journey::terminal);
+        addColumn("Stage", 140, j -> j.status().label());
+        journeys.getSelectionModel().selectedItemProperty().addListener((obs, old, selected) -> {
+            if (!refreshing) showJourney(selected);
         });
-        var statusColumn = addColumn(vehicles, "Status", 126, v -> v.status().label());
-        statusColumn.setCellFactory(column -> new TableCell<>() {
-            private final Label pill = new Label();
-            @Override protected void updateItem(String value, boolean empty) {
-                super.updateItem(value, empty);
-                setGraphic(empty ? null : pill);
-                if (!empty) {
-                    pill.setText(value);
-                    String style = switch (value) {
-                        case "Preview" -> "preview";
-                        case "Booked", "Rerouted" -> "confirmed";
-                        default -> "neutral";
-                    };
-                    pill.getStyleClass().setAll("label", "gate-pill", "gate-status-" + style);
-                }
-            }
-        });
-        tableStyle(pedestrians, "gate-pedestrians", pedestrianEmpty);
-        addColumn(pedestrians, "ETA (UTC)", 95, w -> time(w.at()));
-        addColumn(pedestrians, "Group", 85, w -> w.people() + (w.people() == 1 ? " person" : " people"));
-        addColumn(pedestrians, "Destination", 120, w -> w.terminal() + " · " + w.flight());
-        addColumn(pedestrians, "Route", 120, w -> "Walkway " + w.zone());
-        vehicles.getSelectionModel().selectedItemProperty().addListener((obs, old, selected) -> {
-            if (!refreshing && selected != null) {
-                pedestrians.getSelectionModel().clearSelection();
-                showVehicle(selected);
-            }
-        });
-        pedestrians.getSelectionModel().selectedItemProperty().addListener((obs, old, selected) -> {
-            if (!refreshing && selected != null) {
-                vehicles.getSelectionModel().clearSelection();
-                showWalk(selected);
-            }
-        });
-        var vehicleCard = section(new Label("Upcoming vehicles"), vehicles);
-        var walkCard = section(new Label("Upcoming pedestrians"), pedestrians);
-        var lists = new VBox(14, vehicleCard, walkCard);
-        VBox.setVgrow(vehicleCard, Priority.ALWAYS);
-        VBox.setVgrow(walkCard, Priority.ALWAYS);
 
-        subject.getStyleClass().add("gate-subject");
         subject.setId("gate-subject");
-        path.getStyleClass().add("gate-path");
-        path.setWrapText(true);
-        etaTitle.getStyleClass().add("muted");
-        var terminalTitle = new Label("Terminal");
-        terminalTitle.getStyleClass().add("muted");
-        terminal.getStyleClass().add("gate-detail-value");
-        eta.getStyleClass().add("gate-detail-value");
-        var divider = new HBox(32, new VBox(3, terminalTitle, terminal), new VBox(3, etaTitle, eta));
-        divider.getStyleClass().add("gate-metadata");
-        detailStatus.getStyleClass().add("gate-status");
-        detailStatus.setWrapText(true);
-        detailStatus.setMaxWidth(Double.MAX_VALUE);
-        icon.setContent(CAR_ICON);
-        icon.getStyleClass().add("gate-detail-icon");
-        var iconFrame = new javafx.scene.layout.StackPane(icon);
-        iconFrame.getStyleClass().add("gate-icon-frame");
-        var detailHeader = new HBox(12, iconFrame, new VBox(3, subject, path));
-        detailHeader.setAlignment(Pos.CENTER_LEFT);
-        var details = new VBox(9, detailHeader, reassignment, divider, map, detailStatus);
-        details.getStyleClass().add("gate-details");
-        VBox.setVgrow(map, Priority.ALWAYS);
-        var columns = new GridPane();
-        columns.setHgap(15);
-        columns.getColumnConstraints().addAll(column(60), column(40));
-        columns.add(lists, 0, 0);
-        columns.add(section(detailTitle, details), 1, 0);
-        GridPane.setVgrow(lists, Priority.ALWAYS);
-        VBox.setVgrow(columns, Priority.ALWAYS);
-        getChildren().add(columns);
+        user.setId("gate-user");
+        vehicleType.setId("gate-vehicle-type");
+        dimensions.setId("gate-vehicle-dimensions");
         reassignment.setId("gate-reassignment");
         reassignment.managedProperty().bind(reassignment.visibleProperty());
+        var identity = new FlowPane(10, 4, subject, vehicleType, status);
+        identity.setAlignment(Pos.CENTER_LEFT);
+        var legs = new GridPane();
+        legs.setHgap(8);
+        legs.getColumnConstraints().addAll(column(), column(), column());
+        legs.addRow(0, drive, park, walk);
+
+        var legend = new HBox(16, label("━  Drive", "gate-legend-drive"),
+                label("●  Parking bay", "gate-legend-park"), label("┄  Walk", "gate-legend-walk"));
+        legend.setAlignment(Pos.CENTER);
+        details = new VBox(8, identity, user, dimensions, reassignment, legs, legend, map);
+        details.getStyleClass().add("gate-details");
+        VBox.setVgrow(map, Priority.ALWAYS);
+        details.managedProperty().bind(details.visibleProperty());
+        prompt.managedProperty().bind(prompt.visibleProperty());
+        var detailScroll = new ScrollPane(new VBox(prompt, details));
+        detailScroll.getStyleClass().add("gate-journey-scroll");
+        detailScroll.setFitToWidth(true);
+        detailScroll.setFitToHeight(true);
+        detailScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        var routeCard = section("Selected journey", detailScroll);
+        VBox.setVgrow(details, Priority.ALWAYS);
+
+        var list = section("Vehicles and their routes", journeys);
+        list.setPrefWidth(510);
+        list.setMinWidth(350);
+        routeCard.setPrefWidth(640);
+        routeCard.setMinWidth(435);
+        HBox.setHgrow(list, Priority.SOMETIMES);
+        HBox.setHgrow(routeCard, Priority.ALWAYS);
+        var columns = new HBox(14, list, routeCard);
+        VBox.setVgrow(columns, Priority.ALWAYS);
+        getChildren().add(columns);
         update(GateForecast.Snapshot.EMPTY);
     }
 
@@ -164,141 +140,136 @@ final class GatePanel extends VBox {
     }
 
     void update(GateForecast.Snapshot view) {
-        String message = "Use Play or Step to start the simulation";
-        vehicleEmpty.setText(view.clock() == null ? message : "No vehicles in this time window");
-        pedestrianEmpty.setText(view.clock() == null ? message : "No pedestrian groups in this time window");
-        var selectedCar = vehicles.getSelectionModel().getSelectedItem();
-        var selectedWalk = pedestrians.getSelectionModel().getSelectedItem();
+        empty.setText(view.clock() == null ? "Use Play or Step to start the simulation" : "No journeys in this time window");
+        var selected = journeys.getSelectionModel().getSelectedItem();
         refreshing = true;
-        if (!vehicles.getItems().equals(view.vehicles())) vehicles.getItems().setAll(view.vehicles());
-        if (!pedestrians.getItems().equals(view.walks())) pedestrians.getItems().setAll(view.walks());
-        var car = selectedCar == null ? null : view.vehicles().stream()
-                .filter(value -> value.number() == selectedCar.number()).findFirst().orElse(null);
-        var walk = selectedWalk == null ? null : view.walks().stream()
-                .filter(value -> value.number() == selectedWalk.number()).findFirst().orElse(null);
-        if (car == null && walk == null) {
-            car = view.vehicles().isEmpty() ? null : view.vehicles().getFirst();
-            if (car == null && !view.walks().isEmpty()) walk = view.walks().getFirst();
-        }
-        if (car != null) {
-            pedestrians.getSelectionModel().clearSelection();
-            vehicles.getSelectionModel().select(car);
-            showVehicle(car);
-        } else if (walk != null) {
-            vehicles.getSelectionModel().clearSelection();
-            pedestrians.getSelectionModel().select(walk);
-            showWalk(walk);
-        } else {
-            detailTitle.setText("Arrival details");
-            icon.setContent(CAR_ICON);
-            subject.setText("Select a vehicle or group");
-            path.setText("");
-            reassignment.setVisible(false);
-            terminal.setText("—");
-            etaTitle.setText("ETA at bay (UTC)");
-            eta.setText("—");
-            setStatus(view.clock() == null ? message : "No upcoming arrivals to show", "neutral");
-            map.select(null, null, null);
-        }
+        if (!journeys.getItems().equals(view.journeys())) journeys.getItems().setAll(view.journeys());
+        var current = selected == null ? null : view.journeys().stream()
+                .filter(journey -> journey.number() == selected.number()).findFirst().orElse(null);
+        if (current == null && !view.journeys().isEmpty()) current = view.journeys().getFirst();
+        if (current != null) journeys.getSelectionModel().select(current);
+        else journeys.getSelectionModel().clearSelection();
         refreshing = false;
+        showJourney(current);
     }
 
-    private void showVehicle(Vehicle vehicle) {
-        detailTitle.setText("Selected vehicle");
-        icon.setContent(CAR_ICON);
-        subject.setText(vehicle.plate());
-        path.setText(vehicle.gate() + (vehicle.bay() == null ? "" : " → Zone " + vehicle.zone() + " → " + vehicle.bay()));
-        reassignment.setVisible(vehicle.previous() != null);
-        if (vehicle.previous() != null) {
-            reassignment.getChildren().setAll(previousBay(vehicle), updatedBay(vehicle));
+    private void showJourney(Journey journey) {
+        details.setVisible(journey != null);
+        prompt.setVisible(journey == null);
+        if (journey == null) {
+            map.select(null, null, null, null, false);
+            return;
         }
-        terminal.setText(vehicle.terminal());
-        etaTitle.setText("ETA at bay (UTC)");
-        eta.setText(vehicle.atBay() == null ? "—" : time(vehicle.atBay()));
-        map.select(vehicle.gate(), vehicle.zone(), vehicle.terminal());
-        switch (vehicle.status()) {
-            case PREVIEW -> setStatus("Preview · confirmed at arrival", "preview");
-            case BOOKED -> setStatus("Booked · space held for this vehicle", "confirmed");
-            case REROUTED -> setStatus("Lane closure · alternative preview, confirmed at arrival", "preview");
-            case RECHECK -> setStatus(vehicle.previous() == null ? "Recheck at entry · assignment pending"
-                    : "Lane closure · no suitable alternative yet", "neutral");
+        subject.setText(journey.plate());
+        user.setText("Parking user · " + journey.userId());
+        vehicleType.setText(switch (journey.vehicleType()) {
+            case CAR -> "Car";
+            case MOTORCYCLE -> "Motorcycle";
+            case COMMERCIAL -> "Commercial / Utility";
+        });
+        vehicleType.getStyleClass().setAll("label", "gate-pill", switch (journey.vehicleType()) {
+            case CAR -> "gate-vehicle-car";
+            case MOTORCYCLE -> "gate-vehicle-motorcycle";
+            case COMMERCIAL -> "gate-vehicle-commercial";
+        });
+        var size = journey.size();
+        dimensions.setText("Length %d cm · Width %d cm · Height %d cm"
+                .formatted(size.lengthCm(), size.widthCm(), size.maxHeightCm()));
+
+        status.setText(journey.status().label());
+        status.getStyleClass().setAll("label", "gate-pill", switch (journey.status()) {
+            case DRIVING, WALKING, BOOKED -> "gate-status-confirmed";
+            case PREVIEW, REROUTED -> "gate-status-preview";
+            case RECHECK -> "gate-status-neutral";
+        });
+        var old = journey.previous();
+        reassignment.setVisible(old != null);
+        if (old != null) {
+            reassignment.setText("Lane closed · " + old.id() + " → "
+                    + (journey.bay() == null ? "No alternative yet" : journey.bay()));
         }
+
+        boolean active = journey.status() == Status.DRIVING || journey.status() == Status.WALKING;
+        drive.show("Entry " + journey.gate(), (active ? "Entered " : "Planned ") + time(journey.at()) + " UTC");
+        park.show(journey.bay() == null ? "Bay pending" : journey.bay(),
+                journey.atBay() == null ? "Awaiting confirmation"
+                        : (journey.status() == Status.WALKING ? "Parked " : "ETA ") + time(journey.atBay()) + " UTC");
+
+        var flight = journey.flight();
+        flightLabel.setText((flight.departure() ? "Departure " : "Arrivals pickup ") + flight.number());
+        String route = flight.departure() ? airportId + " → " + flight.remoteAirport()
+                : flight.remoteAirport() + " → " + airportId;
+        String information = flight.number() + "\nTerminal " + journey.terminal() + "\nAirline " + flight.airline()
+                + "\n" + route + "\n" + (flight.departure() ? "Scheduled departure " : "Scheduled arrival ")
+                + FLIGHT_TIME.format(Instant.ofEpochSecond(flight.scheduledAt()));
+        flightTooltip.setText(information);
+        flightLabel.setAccessibleText(information);
+        var estimate = journey.walk();
+        if (estimate == null) {
+            walk.show(journey.terminal(), "Route pending");
+        } else {
+            walk.show(journey.terminal(), (estimate.people() == 1 ? "1 person" : estimate.people() + " people")
+                    + " · " + estimate.distance() + " m\nETA " + time(estimate.at()) + " UTC");
+        }
+        map.select(journey.atBay() == null ? null : journey.gate(), journey.zone(),
+                journey.bay(), journey.terminal(), estimate != null);
     }
 
-    private void showWalk(Walk walk) {
-        detailTitle.setText("Selected pedestrian group");
-        reassignment.setVisible(false);
-        icon.setContent("M13 5 A2 2 0 1 1 12.99 5 M8 12 L11 8 L14 9 L17 13 H20 M11 8 L10 15 L14 17 L16 22 M10 15 L8 20 L5 22");
-        subject.setText(walk.people() + (walk.people() == 1 ? " person" : " people"));
-        path.setText(walk.bay() + " → Walkway " + walk.zone() + " → " + walk.terminal());
-        terminal.setText(walk.terminal() + " · " + walk.flight());
-        etaTitle.setText("ETA at terminal (UTC)");
-        eta.setText(time(walk.at()));
-        map.select(null, walk.zone(), walk.terminal());
-        setStatus("Walking distance · " + walk.distance() + " m", "confirmed");
+    private void addColumn(String title, int width, Function<Journey, String> text) {
+        var column = new TableColumn<Journey, String>(title);
+        column.setPrefWidth(width);
+        column.setReorderable(false);
+        column.setSortable(false);
+        column.setCellValueFactory(row -> new ReadOnlyStringWrapper(text.apply(row.getValue())));
+        journeys.getColumns().add(column);
     }
 
-    private static String bayText(String zone, String spot) {
-        return "Zone " + zone + " · " + spot;
-    }
-
-    private static String currentBay(Vehicle row) {
-        return row.bay() == null ? "No alternative" : bayText(row.zone(), row.bay());
-    }
-
-    private static Label previousBay(Vehicle row) {
-        var label = new Label(bayText(row.previous().zone(), row.previous().id()));
-        label.getStyleClass().add("gate-bay-before");
-        return label;
-    }
-
-    private static Label updatedBay(Vehicle row) {
-        var label = new Label("→ " + currentBay(row));
-        label.getStyleClass().add(row.bay() == null ? "gate-bay-before" : "gate-bay-after");
-        return label;
-    }
-
-    private void setStatus(String text, String style) {
-        detailStatus.setText(text);
-        detailStatus.getStyleClass().setAll("label", "gate-status", "gate-status-" + style);
-    }
-
-    private static ColumnConstraints column(double percent) {
+    private static ColumnConstraints column() {
         var value = new ColumnConstraints();
-        value.setPercentWidth(percent);
+        value.setPercentWidth(100.0 / 3);
         return value;
     }
 
-    private static VBox section(Label title, Node content) {
-        title.getStyleClass().add("gate-section-title");
-        title.setMaxWidth(Double.MAX_VALUE);
-        var card = new VBox(title, content);
+    private static VBox section(String title, Node content) {
+        var heading = label(title, "gate-section-title");
+        heading.setMaxWidth(Double.MAX_VALUE);
+        var card = new VBox(heading, content);
         card.getStyleClass().add("gate-section");
         VBox.setVgrow(content, Priority.ALWAYS);
         return card;
     }
 
-    private static <T> void tableStyle(TableView<T> table, String id, Label empty) {
-        table.setId(id);
-        table.setPlaceholder(empty);
-        table.getStyleClass().add("gate-table");
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.setFixedCellSize(37);
-        table.setMinHeight(155);
-        table.setPrefHeight(235);
-    }
-
-    private static <T> TableColumn<T, String> addColumn(TableView<T> table, String title, int width, Function<T, String> text) {
-        var column = new TableColumn<T, String>(title);
-        column.setPrefWidth(width);
-        column.setReorderable(false);
-        column.setSortable(false);
-        column.setCellValueFactory(row -> new ReadOnlyStringWrapper(text.apply(row.getValue())));
-        table.getColumns().add(column);
-        return column;
+    private static Label label(String text, String cssClass) {
+        var label = new Label(text);
+        label.getStyleClass().add(cssClass);
+        label.setWrapText(true);
+        return label;
     }
 
     private static String time(long seconds) {
         return TIME.format(Instant.ofEpochSecond(seconds));
+    }
+
+    private static final class Leg extends VBox {
+        private final Label place = label("", "gate-leg-place");
+        private final Label note = label("", "gate-leg-note");
+
+        private Leg(String title, String style, Node... details) {
+            super(4);
+            setId("gate-leg-" + style);
+            getStyleClass().addAll("gate-leg", "gate-leg-" + style);
+            note.setMinHeight(USE_PREF_SIZE);
+            setMinHeight(USE_PREF_SIZE);
+            getChildren().addAll(label(title, "gate-leg-title"), place);
+            getChildren().addAll(details);
+            getChildren().add(note);
+            setMaxWidth(Double.MAX_VALUE);
+            setMaxHeight(Double.MAX_VALUE);
+        }
+
+        private void show(String location, String description) {
+            place.setText(location);
+            note.setText(description);
+        }
     }
 }

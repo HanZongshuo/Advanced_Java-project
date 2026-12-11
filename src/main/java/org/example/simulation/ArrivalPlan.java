@@ -96,7 +96,7 @@ final class ArrivalPlan {
     static Planned read(Connection connection, ArrivalSimulator simulator, long runId, long number, long at)
             throws SQLException {
         try (var query = connection.prepareStatement("""
-                SELECT p.*, f.terminal_id, f.direction, f.scheduled_at, f.flight_number
+                SELECT p.*, f.terminal_id, f.direction, f.scheduled_at, f.flight_number, f.airline_code, f.remote_airport_code
                 FROM parking_simulation.sim_arrival_plan p
                 JOIN parking_simulation.sim_flight f ON f.flight_id=p.flight_id
                 WHERE p.run_id=? AND p.arrival_number=?
@@ -107,7 +107,7 @@ final class ArrivalPlan {
                 if (!rows.next()) return null;
                 var flight = new FlightChoice(rows.getLong("flight_id"), rows.getString("terminal_id"),
                         rows.getString("direction").equals("DEPARTURE"), rows.getLong("scheduled_at"),
-                        rows.getString("flight_number"));
+                        rows.getString("flight_number"), rows.getString("airline_code"), rows.getString("remote_airport_code"));
                 return new Planned(rows.getLong("planned_at"), ArrivalSimulator.restore(
                         simulator.driver(rows.getString("plate")), flight, at, rows.getBoolean("electric"),
                         rows.getBoolean("charging_required"), rows.getBoolean("accessible_required"), rows.getLong("expected_seconds"),

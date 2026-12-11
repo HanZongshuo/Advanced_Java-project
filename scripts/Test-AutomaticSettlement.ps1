@@ -6,8 +6,8 @@ try {
     $taskClasses=Join-Path $taskSettlementRoot 'target\automatic-test-classes'
     New-Item -ItemType Directory -Path $taskClasses -Force | Out-Null
     try {
-        $taskSources=@(Get-ChildItem src\main\java -Recurse -Filter '*.java' | ForEach-Object FullName)
-        & javac -encoding UTF-8 --release 21 --module-path $taskDependencies.Modules --add-modules javafx.controls -d $taskClasses $taskSources src\test\java\org\example\settlement\AutomaticSettlementIntegrationTest.java
+        $taskSources=@(Get-ChildItem src\main\java,src\test\java -Recurse -Filter '*.java' | ForEach-Object FullName)
+        & javac -encoding UTF-8 --release 21 --module-path $taskDependencies.Modules --add-modules javafx.controls -d $taskClasses $taskSources
         if ($LASTEXITCODE -ne 0) { throw 'Automatic collection test compilation failed.' }
         $taskOldUrl=$env:SETTLEMENT_TEST_URL; $taskOldData=$env:SETTLEMENT_TEST_DATADIR
         try {

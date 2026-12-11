@@ -29,23 +29,26 @@ final class GateRouteMap extends Region {
     private String gate;
     private String zone;
     private String terminal;
+    private boolean walking;
 
     GateRouteMap(AirportConfiguration airport) {
         terminals = List.copyOf(airport.terminals().keySet());
         zones = List.copyOf(airport.zones().keySet());
         setId("gate-route-map");
-        setMinHeight(240);
+        setMinHeight(220);
         setPrefHeight(335);
         setAccessibleText("MIA gate route map");
         getChildren().add(canvas);
     }
 
-    void select(String gate, String zone, String terminal) {
+    void select(String gate, String zone, String bay, String terminal, boolean walking) {
         this.gate = gate;
         this.zone = zone;
         this.terminal = terminal;
-        setAccessibleText(zone == null ? "MIA gate route map"
-                : (gate == null ? "" : gate + " to ") + "Zone " + zone + ", walk to " + terminal);
+        this.walking = walking;
+        setAccessibleText(bay == null ? "MIA gate route map"
+                : (gate == null ? "" : "Drive from " + gate + " to ") + "Parking bay " + bay
+                        + (walking ? ", then walk to " + terminal : ""));
         draw();
     }
 
@@ -120,18 +123,27 @@ final class GateRouteMap extends Region {
         if (selectedZone != null) {
             double zx = selectedZone.getX();
             double zy = selectedZone.getY();
+            double bayX = zx + laneWidth * .30;
+            double bayY = zy + rowHeight - 23;
             if (gate != null) {
                 double approachX = zx - laneWidth / 2 + 2;
                 route(g, AMBER, false, gateX, 312, approachX, 312, approachX, zy + rowHeight - 12,
-                        zx, zy + rowHeight - 12, zx, zy + rowHeight - 17);
+                        bayX, zy + rowHeight - 12, bayX, bayY);
                 g.setFill(AMBER);
                 g.fillOval(gateX - 6, 306, 12, 12);
             }
             int terminalIndex = terminals.indexOf(terminal);
-            if (terminalIndex >= 0) {
+            if (walking && terminalIndex >= 0) {
                 double tx = terminalX(terminalIndex);
-                double pathX = zy > 220 ? zx + laneWidth / 2 - 1 : zx;
-                route(g, GREEN, true, zx, zy, pathX, zy - 7, pathX, 135, tx, 135, tx, 99);
+                double pathX = zx + laneWidth / 2 - 1;
+                route(g, GREEN, true, bayX, bayY, pathX, bayY, pathX, 135, tx, 135, tx, 99);
+            }
+            if (gate != null || walking) {
+                g.setFill(INK);
+                g.fillOval(bayX - 6, bayY - 6, 12, 12);
+                g.setStroke(Color.WHITE);
+                g.setLineWidth(2);
+                g.strokeOval(bayX - 6, bayY - 6, 12, 12);
             }
         }
         gateLabel(g, "G1", 108);

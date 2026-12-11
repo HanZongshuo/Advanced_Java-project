@@ -27,7 +27,10 @@ public final class AutomaticSettlement {
     public AutomaticSettlement(SettlementService.Connections connections, String airport) {
         this.connections = Objects.requireNonNull(connections); this.airport = Objects.requireNonNull(airport);
     }
-    public static boolean enabled() { return Boolean.getBoolean("parking.localAutomaticSettlement"); }
+    public static boolean enabled() {
+        return AirportExitIntegration.enabled()
+                && Boolean.parseBoolean(System.getProperty("parking.localAutomaticSettlement", "true"));
+    }
 
     public static void initializeRun(Connection c, long run, long at) throws SQLException, IOException {
         AutomaticPolicy p = AutomaticPolicy.defaults();
@@ -212,7 +215,7 @@ public final class AutomaticSettlement {
     private static AutomaticPolicy policy(Connection c, long run) throws SQLException {
         try (var q = c.prepareStatement("SELECT subscription_scenario,monthly_scenario,subscription_retry_seconds,monthly_retry_seconds,maximum_failures FROM parking_simulation.settlement_auto_policy WHERE run_id=?")) {
             q.setLong(1, run); try (var r = q.executeQuery()) {
-                if (!r.next()) throw new SQLException("Start the local airport to initialize automatic collection");
+                if (!r.next()) throw new SQLException("Start or resume the airport simulation to initialize automatic collection");
                 return new AutomaticPolicy(AutomaticPolicy.Scenario.valueOf(r.getString(1)), AutomaticPolicy.Scenario.valueOf(r.getString(2)), r.getLong(3), r.getLong(4), r.getInt(5));
             }
         }

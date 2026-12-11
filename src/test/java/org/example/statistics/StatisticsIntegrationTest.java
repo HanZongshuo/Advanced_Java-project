@@ -1,10 +1,16 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.statistics;
 
 import static org.example.statistics.ParkingStatistics.*;
 import java.sql.*;
 import java.time.*;
 import java.util.*;
-import org.example.integration.LocalIntegrationMain;
+import org.example.integration.MiaIntegrationFixture;
 import org.example.model.*;
 import org.example.model.ParkingSpot.*;
 import org.example.persistence.MysqlAirportRepository;
@@ -21,8 +27,8 @@ public final class StatisticsIntegrationTest {
     public static void main(String[] args) throws Exception {
         String url = System.getenv("SETTLEMENT_TEST_URL"), directory = System.getenv("SETTLEMENT_TEST_DATADIR");
         if (directory == null || !java.nio.file.Path.of(directory).endsWith(java.nio.file.Path.of("target", "integration-it", "data"))) throw new IllegalStateException("Use an owned integration-it instance");
-        LocalIntegrationMain.prepare(url, directory);
-        try (var c = DriverManager.getConnection(url, "root", ""); var q = c.createStatement()) { LocalIntegrationMain.verify(c, directory); q.execute("CREATE DATABASE IF NOT EXISTS " + DATABASE); }
+        MiaIntegrationFixture.prepare(url, directory);
+        try (var c = DriverManager.getConnection(url, "root", ""); var q = c.createStatement()) { MiaIntegrationFixture.verify(c, directory); q.execute("CREATE DATABASE IF NOT EXISTS " + DATABASE); }
         repository = new MysqlAirportRepository(url.replace("/?", "/" + DATABASE + "?"), "root", ""); repository.initializeIfEmpty(StatisticsIntegrationTest::layout);
         service = new StatisticsService(repository::openConnection, AIRPORT);
         test("stored parking intervals, carry-in, pending arrivals and completed trip averages", StatisticsIntegrationTest::normal);

@@ -60,6 +60,7 @@ public class Main {
         if (simulationEvents > 0) {
             repository.runSimulation(airport, simulationEvents);
         } else if (!GraphicsEnvironment.isHeadless()) {
+            repository.initializeSimulationSchema();
             AirportDashboard.open(airport, repository);
         }
     }

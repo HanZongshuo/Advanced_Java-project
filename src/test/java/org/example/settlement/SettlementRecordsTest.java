@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import static org.example.settlement.Settlement.*;
@@ -7,7 +13,7 @@ import java.sql.*;
 import java.time.LocalDate;
 import java.util.*;
 import org.example.model.User.UserType;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 
 /** Persistent query checks on the explicitly owned, isolated test MySQL instance only. */
 public final class SettlementRecordsTest {
@@ -19,14 +25,14 @@ public final class SettlementRecordsTest {
     private static int sequence, scenarios, checks;
     private record Fixture(long id, String user, String plate) { }
     private static Connection connect() throws SQLException {
-        var c = DriverManager.getConnection(URL, "root", ""); c.setCatalog(DemoData.DATABASE); return c;
+        var c = DriverManager.getConnection(URL, "root", ""); c.setCatalog(SettlementTestData.DATABASE); return c;
     }
     public static void main(String[] args) throws Exception {
         if (URL == null || DIRECTORY == null || !java.nio.file.Path.of(DIRECTORY).endsWith(java.nio.file.Path.of("target", "settlement-it", "data")))
             throw new IllegalStateException("An isolated settlement-it server is required");
-        try (var c = DriverManager.getConnection(URL, "root", "")) { DemoData.initialize(c, DIRECTORY, false); }
-        service = new SettlementService(SettlementRecordsTest::connect, DemoData.AIRPORT, PaymentGateway.simulated());
-        queries = new SettlementQueries(SettlementRecordsTest::connect, DemoData.AIRPORT);
+        try (var c = DriverManager.getConnection(URL, "root", "")) { SettlementTestData.initialize(c, DIRECTORY); }
+        service = new SettlementService(SettlementRecordsTest::connect, SettlementTestData.AIRPORT, PaymentGateway.simulated());
+        queries = new SettlementQueries(SettlementRecordsTest::connect, SettlementTestData.AIRPORT);
         test("persisted receipts, failures, collected totals and passage context", SettlementRecordsTest::history);
         test("literal search, exact invoice IDs, UTC dates and validated filters", SettlementRecordsTest::filters);
         test("stable same-second pagination without duplicate rows", SettlementRecordsTest::pagination);
@@ -40,7 +46,7 @@ public final class SettlementRecordsTest {
     }
     @FunctionalInterface private interface Check { void run() throws Exception; }
     private static void test(String name, Check check) throws Exception {
-        try (var c = connect()) { run = DemoData.newRun(c); }
+        try (var c = connect()) { run = SettlementTestData.newRun(c); }
         check.run(); scenarios++; System.out.println("PASS " + name);
     }
     private static void check(boolean value, String message) { checks++; if (!value) throw new AssertionError(message); }
@@ -51,7 +57,7 @@ public final class SettlementRecordsTest {
         return fixture(type, user, plate);
     }
     private static Fixture fixture(UserType type, String user, String plate) throws Exception {
-        try (var c = connect()) { return new Fixture(DemoData.session(c, user, plate, type, 7200, true, type == UserType.SUBSCRIBER), user, plate); }
+        try (var c = connect()) { return new Fixture(SettlementTestData.session(c, user, plate, type, 7200, true, type == UserType.SUBSCRIBER), user, plate); }
     }
     private static Fixture ordinary() throws Exception { return fixture(UserType.OCCASIONAL); }
     private static Result pay(Fixture f, Simulation response) throws Exception { return service.payDigital(key(), f.id(), service.quote(f.id()).digitalDue(), Method.MOBILE_PAYMENT, response); }
@@ -118,7 +124,7 @@ public final class SettlementRecordsTest {
         LedgerPage open = ledger(f.user(), "2026-12", "OPEN");
         check(open.total() == 2 && open.totals().getFirst().open().equals(amount("20.00")), "two open receivables");
         check(open.totals().getFirst().paid().signum() == 0, "accrual is not collection");
-        try (var c = connect()) { DemoData.advance(c, DIRECTORY, 60); }
+        try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
         Result failure = service.debitMonth(key(), f.user(), "2026-12", "CNY", Simulation.DECLINE);
         Receipt failed = queries.receipt(failure.operationId()).orElseThrow();
         check(failed.items().size() == 2 && failed.operation().month().equals("2026-12"), "failed batch snapshot retained");
@@ -141,7 +147,7 @@ public final class SettlementRecordsTest {
     }
     private static void ledgerStates() throws Exception {
         Fixture first = fixture(UserType.AIRPORT_EMPLOYEE); permit(first);
-        try (var c = connect()) { DemoData.advance(c, DIRECTORY, 60); }
+        try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
         service.debitMonth(key(), first.user(), "2026-12", "CNY", Simulation.APPROVE);
         Fixture second = fixture(UserType.AIRLINE_STAFF); permit(second);
         LedgerTotal t = ledger("", "", "").totals().getFirst();
@@ -158,11 +164,11 @@ public final class SettlementRecordsTest {
         check(foreign.history(new HistoryFilter("", "", "", null, null, null, 0, 25)).total() == 0, "airport-scoped history");
         check(foreign.receipt(payment.operationId()).isEmpty() && foreign.runs().isEmpty(), "airport-scoped receipt and runs");
         try (var c = connect(); var q = c.createStatement()) { q.execute("CREATE DATABASE IF NOT EXISTS settlement_query_other"); }
-        var otherDb = new SettlementQueries(() -> { var c = connect(); c.setCatalog("settlement_query_other"); return c; }, DemoData.AIRPORT);
+        var otherDb = new SettlementQueries(() -> { var c = connect(); c.setCatalog("settlement_query_other"); return c; }, SettlementTestData.AIRPORT);
         check(otherDb.history(new HistoryFilter("", "", "", null, null, null, 0, 25)).total() == 0, "database-scoped history");
         check(otherDb.receipt(payment.operationId()).isEmpty(), "database-scoped receipt");
         long previous = run;
-        try (var c = connect()) { run = DemoData.newRun(c); }
+        try (var c = connect()) { run = SettlementTestData.newRun(c); }
         Result denied = service.payDigital(key(), f.id(), amount("20.00"), Method.BANK_CARD, Simulation.APPROVE);
         Operation receipt = queries.receipt(denied.operationId()).orElseThrow().operation();
         check(receipt.status().equals("DENY") && receipt.session() == null && receipt.plate() == null && receipt.user() == null, "old-run denial does not leak foreign identity");
@@ -171,7 +177,7 @@ public final class SettlementRecordsTest {
     }
     private static void oldRuns() throws Exception {
         Fixture staff = fixture(UserType.AIRPORT_EMPLOYEE); permit(staff); long old = run;
-        try (var c = connect()) { run = DemoData.newRun(c); }
+        try (var c = connect()) { run = SettlementTestData.newRun(c); }
         Fixture f = ordinary(); pay(f, Simulation.APPROVE);
         check(history("").total() == 1, "current run filter");
         check(queries.history(new HistoryFilter(staff.user(), "", "", null, null, old, 0, 25)).total() == 1, "historical run history");
@@ -183,11 +189,18 @@ public final class SettlementRecordsTest {
         Fixture f = ordinary(); Result denied = permit(f); Result paid = pay(f, Simulation.APPROVE);
         Result permit = permit(f); Result passed = service.confirmPassage(key(), permit.reference(), f.plate(), "EXIT-Q");
         Fixture staff = fixture(UserType.AIRPORT_EMPLOYEE); permit(staff);
-        try (var c = connect()) { DemoData.advance(c, DIRECTORY, 60); }
+        try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
         Result month = service.debitMonth(key(), staff.user(), "2026-12", "CNY", Simulation.APPROVE);
         long count = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation");
         sql("DELETE FROM parking_simulation.settlement_operation_context WHERE run_id=?", run);
         sql("DELETE FROM parking_simulation.settlement_monthly_attempt_item WHERE operation_id=?", month.operationId());
+        try (var c = connect(); var q = c.createStatement()) {
+            q.execute("CREATE DATABASE IF NOT EXISTS settlement_query_other");
+            c.setCatalog("settlement_query_other");
+            SettlementSchema.initialize(c);
+        }
+        check(queries.receipt(paid.operationId()).isEmpty() && queries.receipt(month.operationId()).isEmpty(),
+                "initializing a different layout cannot backfill this airport");
         try (var c = connect()) { SettlementSchema.initialize(c); SettlementSchema.initialize(c); }
         check(queries.receipt(paid.operationId()).orElseThrow().operation().method() == null, "old payment method stays unknown");
         check(queries.receipt(passed.operationId()).orElseThrow().operation().session() == f.id(), "legacy passage scope recovered");
@@ -201,7 +214,7 @@ public final class SettlementRecordsTest {
         long operations = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation");
         long contexts = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation_context");
         long source = scalar("SELECT SUM(CRC32(CONCAT(session_id,run_id,plate,state))) FROM parking_simulation.sim_session");
-        var recreated = new SettlementQueries(SettlementRecordsTest::connect, DemoData.AIRPORT);
+        var recreated = new SettlementQueries(SettlementRecordsTest::connect, SettlementTestData.AIRPORT);
         recreated.runs(); recreated.history(hf("", "", "", null, null, 0, 25));
         recreated.ledger(new LedgerFilter("", "", "", run, 0, 25));
         check(recreated.receipt(result.operationId()).orElseThrow().operation().reference().equals(result.reference()), "new instance reads persistent result");

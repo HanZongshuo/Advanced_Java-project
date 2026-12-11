@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import static org.example.settlement.Settlement.*;
@@ -8,13 +14,13 @@ import java.sql.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import org.example.integration.LocalIntegrationMain;
+import org.example.integration.MiaIntegrationFixture;
 import org.example.model.User.UserType;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 
 /** Actual airport runner, durable bank attempts, month boundaries and forced JVM termination. */
 public final class AutomaticSettlementIntegrationTest {
-    private static LocalIntegrationMain.Prepared prepared;
+    private static MiaIntegrationFixture.Prepared prepared;
     private static SettlementService service;
     private static AutomaticSettlement automation;
     private static int scenarios, checks, sequence;
@@ -23,12 +29,12 @@ public final class AutomaticSettlementIntegrationTest {
     public static void main(String[] args) throws Exception {
         String url = System.getenv("SETTLEMENT_TEST_URL"), directory = System.getenv("SETTLEMENT_TEST_DATADIR");
         if (directory == null || !Path.of(directory).endsWith(Path.of("target", "integration-it", "data"))) throw new IllegalStateException("An isolated integration-it server is required");
-        prepared = LocalIntegrationMain.prepare(url, directory);
-        service = new SettlementService(prepared.repository()::openConnection, "DEMO", PaymentGateway.simulated());
-        automation = new AutomaticSettlement(prepared.repository()::openConnection, "DEMO");
+        prepared = MiaIntegrationFixture.prepare(url, directory);
+        service = new SettlementService(prepared.repository()::openConnection, "MIA", PaymentGateway.simulated());
+        automation = new AutomaticSettlement(prepared.repository()::openConnection, "MIA");
         if (args.length == 2 && args[0].startsWith("--halt-")) { halt(args[0], Long.parseLong(args[1])); return; }
         try (var p = prepared.repository().openPlayback(prepared.airport(), true)) { }
-        prepared = LocalIntegrationMain.prepare(url, directory);
+        prepared = MiaIntegrationFixture.prepare(url, directory);
         test("subscription collected by actual EXIT without pressing a payment button", AutomaticSettlementIntegrationTest::subscription);
         test("automatic parking debit does not pay an immediate digital fine", AutomaticSettlementIntegrationTest::fines);
         test("declined subscription retries only at its persistent virtual deadline", () -> subscriptionRetry(DECLINE_ONCE, Status.DECLINED));
@@ -53,11 +59,11 @@ public final class AutomaticSettlementIntegrationTest {
     private static void check(boolean value, String message) { checks++; if (!value) throw new AssertionError(message); }
     private static String key() { return UUID.randomUUID().toString(); }
     private static Connection connect() throws SQLException { return prepared.repository().openConnection(); }
-    private static long run() throws Exception { try (var c = connect()) { return DemoData.run(c); } }
-    private static long now() throws Exception { try (var c = connect()) { return DemoData.now(c); } }
+    private static long run() throws Exception { try (var c = connect()) { return SettlementTestData.run(c); } }
+    private static long now() throws Exception { try (var c = connect()) { return SettlementTestData.now(c); } }
     private static Fixture fixture(UserType type, boolean valid) throws Exception { return fixture(type, valid, "A-" + PREFIX + "-" + (++sequence)); }
     private static Fixture fixture(UserType type, boolean valid, String user) throws Exception {
-        try (var c = connect()) { return new Fixture(LocalIntegrationMain.sample(c, prepared.airport(), user, "A-" + PREFIX + "-" + (++sequence), type, 7200, valid, sequence), user); }
+        try (var c = connect()) { return new Fixture(MiaIntegrationFixture.sample(c, prepared.airport(), user, "A-" + PREFIX + "-" + (++sequence), type, 7200, valid, sequence), user); }
     }
     private static void policy(AutomaticPolicy.Scenario sub, AutomaticPolicy.Scenario month) throws Exception { automation.scenarios(run(), sub, month); }
     private static void advance(long seconds) throws Exception { try (var p = prepared.repository().openPlayback(prepared.airport())) { p.advance(seconds); } }
@@ -74,7 +80,7 @@ public final class AutomaticSettlementIntegrationTest {
     }
     private static void fines() throws Exception {
         Fixture f = fixture(UserType.SUBSCRIBER, true);
-        try (var c = connect()) { DemoData.fine(c, f.id(), "PARKING_OVERTIME", new BigDecimal("5.00"), "CNY", false); }
+        try (var c = connect()) { SettlementTestData.fine(c, f.id(), "PARKING_OVERTIME", new BigDecimal("5.00"), "CNY", false); }
         advance(1);
         check(state(f).equals("LEFT_SPOT") && service.quote(f.id()).automaticDue().signum() == 0, "parking collected while fine blocks passage");
         check(service.quote(f.id()).digitalDue().compareTo(new BigDecimal("5.00")) == 0, "fine not included in subscription collection");
@@ -86,7 +92,7 @@ public final class AutomaticSettlementIntegrationTest {
         var first = job(f); long due = now() + 60;
         check(first.state().equals("RETRY") && first.result().equals(expected.name()) && first.dueAt() == due, "failure and deadline persisted");
         check(state(f).equals("LEFT_SPOT") && successes(f) == 0, "failure does not settle or release");
-        var restored = new AutomaticSettlement(prepared.repository()::openConnection, "DEMO");
+        var restored = new AutomaticSettlement(prepared.repository()::openConnection, "MIA");
         check(restored.snapshot().policy().subscription() == scenario && job(f).attempts() == 1, "recreated service retains scenario and attempt");
         advance(59); check(job(f).attempts() == 1 && successes(f) == 0, "no early attempt on exit polling");
         advance(1); check(job(f).state().equals("DONE") && job(f).attempts() == 2 && state(f).equals("EXITED"), "retry succeeds at deadline and exits");
@@ -115,7 +121,7 @@ public final class AutomaticSettlementIntegrationTest {
         sql("UPDATE parking_simulation.sim_session SET identity_verified=FALSE WHERE session_id=?", identity.id());
         sql("UPDATE parking_simulation.billing_invoice SET identity_verified=FALSE WHERE session_id=?", identity.id());
         Fixture unknown;
-        try (var c = connect()) { String u = "A-" + PREFIX + "-" + (++sequence); unknown = new Fixture(LocalIntegrationMain.sample(c, prepared.airport(), u, u, UserType.PROFESSIONAL_TRANSPORT_OPERATOR, 86401, true, sequence), u); }
+        try (var c = connect()) { String u = "A-" + PREFIX + "-" + (++sequence); unknown = new Fixture(MiaIntegrationFixture.sample(c, prepared.airport(), u, u, UserType.PROFESSIONAL_TRANSPORT_OPERATOR, 86401, true, sequence), u); }
         advance(1);
         for (Fixture f : List.of(expired, identity, unknown)) check(state(f).equals("LEFT_SPOT") && successes(f) == 0, "ineligible invoice not auto-charged or passed");
         check(number("SELECT COUNT(*) FROM parking_simulation.settlement_auto_job WHERE session_id IN (?,?,?)", expired.id(), identity.id(), unknown.id()) == 0, "no collection job bypasses eligibility");
@@ -137,8 +143,9 @@ public final class AutomaticSettlementIntegrationTest {
     }
     private static void crash(boolean committed) throws Exception {
         Fixture f = fixture(UserType.SUBSCRIBER, true);
-        String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
-        Process child = new ProcessBuilder(java, "--module-path", System.getProperty("jdk.module.path"), "--add-modules", "javafx.controls",
+        String launcher = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        String java = Path.of(System.getProperty("java.home"), "bin", launcher).toString();
+        Process child = new ProcessBuilder(java,
                 "-cp", System.getProperty("java.class.path"), AutomaticSettlementIntegrationTest.class.getName(), committed ? "--halt-after" : "--halt-before", Long.toString(f.id())).inheritIO().start();
         if (!child.waitFor(40, TimeUnit.SECONDS)) { child.destroyForcibly(); throw new AssertionError("Crash fixture timed out"); }
         check(child.exitValue() == (committed ? 28 : 27), "child halted without shutdown hooks");
@@ -147,8 +154,8 @@ public final class AutomaticSettlementIntegrationTest {
     }
     private static void halt(String mode, long id) throws Exception {
         try (var c = connect()) {
-            long run = DemoData.run(c), at = DemoData.now(c); String plate = text("SELECT plate FROM parking_simulation.sim_session WHERE session_id=? AND run_id=?", id, run);
-            c.setAutoCommit(false); AutomaticSettlement.atExit(c, "DEMO", run, at, id, plate);
+            long run = SettlementTestData.run(c), at = SettlementTestData.now(c); String plate = text("SELECT plate FROM parking_simulation.sim_session WHERE session_id=? AND run_id=?", id, run);
+            c.setAutoCommit(false); AutomaticSettlement.atExit(c, "MIA", run, at, id, plate);
             if (mode.equals("--halt-after")) { c.commit(); Runtime.getRuntime().halt(28); }
             Runtime.getRuntime().halt(27);
         }
@@ -172,7 +179,7 @@ public final class AutomaticSettlementIntegrationTest {
         check(!service.quote(monthFirst.id()).monthlyPaid() && monthly(monthFirst).dueAt() == due, "monthly job waits until first day UTC");
         advance(8); check(!service.quote(monthFirst.id()).monthlyPaid() && monthly(monthFirst).attempts() == 0, "no pre-boundary collection");
         advance(1); check(now() == due && service.quote(monthFirst.id()).monthlyPaid() && service.quote(monthSecond.id()).monthlyPaid(), "both invoices collected exactly at boundary");
-        var j = monthly(monthFirst); var receipt = new SettlementQueries(prepared.repository()::openConnection, "DEMO").receipt(j.operation()).orElseThrow();
+        var j = monthly(monthFirst); var receipt = new SettlementQueries(prepared.repository()::openConnection, "MIA").receipt(j.operation()).orElseThrow();
         check(j.attempts() == 1 && receipt.items().size() == 2 && receipt.operation().amount().compareTo(new BigDecimal("20.00")) == 0, "same user/month aggregated into one two-item batch");
         check(receipt.operation().at() == due, "monthly receipt timestamp is the virtual calendar boundary");
     }
@@ -181,7 +188,7 @@ public final class AutomaticSettlementIntegrationTest {
         var j = monthly(late);
         check(service.quote(late.id()).monthlyPaid() && j.state().equals("DONE") && j.attempts() == 2, "late prior-month entry automatically collected");
         check(!j.operation().equals(original), "supplemental batch has a new immutable receipt");
-        var queries = new SettlementQueries(prepared.repository()::openConnection, "DEMO");
+        var queries = new SettlementQueries(prepared.repository()::openConnection, "MIA");
         check(queries.receipt(original).orElseThrow().items().size() == 2 && queries.receipt(j.operation()).orElseThrow().items().size() == 1, "old batch unchanged and only supplemental invoice recollected");
     }
     private static void monthlyRetry() throws Exception {
@@ -193,7 +200,7 @@ public final class AutomaticSettlementIntegrationTest {
         advance(3599); check(monthly(f).attempts() == 1, "monthly retry not early");
         advance(1); var done = monthly(f);
         check(done.state().equals("DONE") && done.attempts() == 2 && service.quote(f.id()).monthlyPaid(), "monthly retry collects once");
-        var queries = new SettlementQueries(prepared.repository()::openConnection, "DEMO");
+        var queries = new SettlementQueries(prepared.repository()::openConnection, "MIA");
         check(queries.receipt(failed.operation()).orElseThrow().operation().status().equals("DECLINED")
                 && queries.receipt(done.operation()).orElseThrow().items().size() == 1, "failed batch snapshot is retained beside successful retry");
     }
@@ -228,12 +235,12 @@ public final class AutomaticSettlementIntegrationTest {
     }
     private static void scope() throws Exception {
         long before = number("SELECT COUNT(*) FROM parking_simulation.settlement_operation"); var snapshot = automation.snapshot();
-        automation.snapshot(); new AutomaticSettlement(prepared.repository()::openConnection, "DEMO").snapshot();
+        automation.snapshot(); new AutomaticSettlement(prepared.repository()::openConnection, "MIA").snapshot();
         check(number("SELECT COUNT(*) FROM parking_simulation.settlement_operation") == before, "job queries do not execute collections");
         boolean denied = false; try { new AutomaticSettlement(prepared.repository()::openConnection, "FOREIGN").snapshot(); } catch (SQLException expected) { denied = true; }
         check(denied, "foreign airport cannot see policy/jobs");
         policy(ERROR_ONCE, DECLINE_ONCE);
-        check(new AutomaticSettlement(prepared.repository()::openConnection, "DEMO").snapshot().policy().monthly() == DECLINE_ONCE, "policy persists across service recreation");
+        check(new AutomaticSettlement(prepared.repository()::openConnection, "MIA").snapshot().policy().monthly() == DECLINE_ONCE, "policy persists across service recreation");
         long old = run(); try (var p = prepared.repository().openPlayback(prepared.airport(), true)) { }
         check(run() != old && automation.snapshot().jobs().isEmpty() && automation.snapshot().policy().monthly() == APPROVE, "new run starts with its own frozen policy and no old jobs");
         denied = false; try { automation.scenarios(snapshot.run(), APPROVE, APPROVE); } catch (SQLException expected) { denied = true; }

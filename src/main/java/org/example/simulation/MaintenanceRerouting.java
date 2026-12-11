@@ -23,7 +23,7 @@ final class MaintenanceRerouting {
         if (airport == null) throw new SQLException("Airport layout is required to reroute a closed bay");
         ArrivalSimulator.Request request;
         try (var q = c.prepareStatement("""
-                SELECT s.*,f.direction,f.scheduled_at,f.flight_number FROM parking_simulation.sim_session s
+                SELECT s.*,f.direction,f.scheduled_at,f.flight_number,f.airline_code,f.remote_airport_code FROM parking_simulation.sim_session s
                 JOIN parking_simulation.sim_flight f ON f.flight_id=s.flight_id WHERE s.session_id=? AND s.run_id=? AND s.state='PENDING'
                 """)) {
             q.setLong(1, session); q.setLong(2, run);
@@ -33,7 +33,8 @@ final class MaintenanceRerouting {
                         r.getBoolean("identity_verified"), r.getString("plate"), VehicleType.valueOf(r.getString("vehicle_type")), r.getString("subscription_number"),
                         Long.MIN_VALUE, Long.MAX_VALUE, r.getBoolean("subscription_valid"));
                 var flight = new ArrivalSimulator.FlightChoice(r.getLong("flight_id"), r.getString("terminal_id"),
-                        r.getString("direction").equals("DEPARTURE"), r.getLong("scheduled_at"), r.getString("flight_number"));
+                        r.getString("direction").equals("DEPARTURE"), r.getLong("scheduled_at"), r.getString("flight_number"),
+                        r.getString("airline_code"), r.getString("remote_airport_code"));
                 request = new ArrivalSimulator.Request(driver, new Dimensions(r.getInt("width_cm"), r.getInt("length_cm"), r.getInt("height_cm")),
                         flight, r.getBoolean("subscription_valid"), r.getBoolean("electric"), r.getBoolean("charging_required"), r.getBoolean("accessible_required"),
                         r.getLong("expected_seconds"), 1, REROUTE_SECONDS);

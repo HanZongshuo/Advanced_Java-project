@@ -6,7 +6,7 @@ function Find-SettlementFile([string[]]$Candidates, [string]$Description) {
     foreach ($taskCandidate in $Candidates) {
         if ($taskCandidate -and (Test-Path -LiteralPath $taskCandidate -PathType Leaf)) { return (Resolve-Path -LiteralPath $taskCandidate).Path }
     }
-    throw "$Description is missing. See SETTLEMENT-EXPERIMENT.md for dependency paths."
+    throw "$Description is missing. See README.md for test dependencies."
 }
 function Get-SettlementDependencies([switch]$Ui) {
     $taskMaven = Join-Path $env:USERPROFILE '.m2\repository'
@@ -39,7 +39,7 @@ function Assert-SettlementServer([string]$Runtime, [int]$Port) {
     return $taskServerId
 }
 function Start-SettlementServer($Dependencies, [string]$Name, [int]$Port) {
-    if ($Name -notin @('settlement-demo','settlement-it','integration-it')) { throw 'Invalid isolated runtime name.' }
+    if ($Name -notin @('settlement-it','integration-it')) { throw 'Invalid isolated runtime name.' }
     $taskRuntime = Join-Path $taskSettlementRoot "target\$Name"
     $taskData = Join-Path $taskRuntime 'data'
     New-Item -ItemType Directory -Path $taskRuntime -Force | Out-Null

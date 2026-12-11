@@ -1,8 +1,6 @@
-# 本地设备故障与车位维护
+# 设备故障与车位维护
 
-开发目录：`D:\javacode\javahomework\Advanced_Java-payment-integration-20261208`。
-这是独立本地实验副本，使用纯 Java、JavaFX 和 JDBC；本轮交付分支为 `codex/parking-operations-20261209`。
-原队友目录和独立支付实验目录保持原样。启动入口为 **local-integration.cmd**，导航点击 **Maintenance**。
+从 `org.example.Main` 启动 MIA，在 **Maintenance** 操作。
 
 ## 已实现
 
@@ -41,7 +39,7 @@
 ## 数据与事务
 
 新增三张 InnoDB 表：`parking_simulation.maintenance_bay`、`maintenance_operation`、`maintenance_fault_event`，不修改原表结构。
-必要联动仅在本地副本的模拟器、回放、入口预览和仪表盘中完成。空闲故障／维护车位复用原 **UNAVAILABLE** 状态，现有分配器自然排除；在用车辆另外保存分配限制。
+模拟器、回放、入口预览和仪表盘使用同一套维护状态。空闲故障／维护车位复用原 **UNAVAILABLE** 状态，现有分配器自然排除；在用车辆另外保存分配限制。
 设备与操作命令按当前机场／布局／运行批次隔离。设备上报、车位状态和审计记录共同提交，写入失败共同回滚；重复操作编号不会重复执行，旧版本开放请求会被拒绝。
 设备事件与原车辆事件共用运行时钟行锁，同一时刻先执行设备故障。发生故障后的改派记录和原移动事件延迟也在同一事务提交。
 
@@ -56,5 +54,3 @@
 
 界面现场验证已在 `WEST-L08-01` 完成：摄像头故障 → 空闲车位变黑并显示控制中心告警 → 维修自检 PASS 后仍为 READY TO REOPEN → 手动 Reopen bay 恢复 AVAILABLE／OPEN，三次操作均可在历史中查看。该车位已恢复开放，模拟保持暂停。
 同时修正了维护页重复刷新打断输入、启动器通过 Oracle Java 跳板导致重复窗口的问题；重复运行启动入口只保留一个本地实验窗口。
-
-演示程序使用本副本自己的端口33314和 `target/settlement-demo/data`，与上述测试分开。编译产物、数据目录和日志均在 target 中。

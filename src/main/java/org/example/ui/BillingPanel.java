@@ -79,6 +79,11 @@ final class BillingPanel extends BorderPane {
         });
         var filters = new HBox(10, search, categories, routes, clear); filters.setAlignment(Pos.CENTER_LEFT);
         var header = new VBox(10, title, note, metrics, filters);
+        if (settlement != null) {
+            var open = new Button("Open payment / exit"); open.setId("open-settlement");
+            open.setOnAction(event -> settlement.accept(table.getSelectionModel().getSelectedItem()));
+            header.getChildren().add(open);
+        }
         header.setPadding(new Insets(0, 0, 14, 0)); setTop(header);
 
         table.setId("billing-table"); table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
@@ -102,8 +107,8 @@ final class BillingPanel extends BorderPane {
         setCenter(new HBox(16, list, detailScroll)); showDetails(null);
         snapshot.getStyleClass().add("caption"); snapshot.setWrapText(true);
         var footer = new VBox(4, snapshot, label(settlement == null
-                ? "Demo rates · Payments, direct debits and monthly billing have not been processed. Amounts under review are excluded from parking fee totals."
-                : "LOCAL INTEGRATION COPY · Select an invoice and open payment / exit. Parking fee totals are billed amounts; receipts and collections are shown in the payment window.", "caption"));
+                ? "Demo rates · Exit settlement is disabled. Amounts under review are excluded from parking fee totals."
+                : "Open payment / exit to settle a bill or check collections. Parking fee totals are billed amounts; receipts and collections are shown in the payment window.", "caption"));
         footer.setPadding(new Insets(12, 0, 0, 0)); setBottom(footer);
         debounce.setOnFinished(event -> { page = 0; refresh.run(); });
         search.textProperty().addListener((obs, old, value) -> debounce.playFromStart());
@@ -147,10 +152,6 @@ final class BillingPanel extends BorderPane {
         if (invoice == null) { details.getChildren().add(label("Select an invoice to view its fee breakdown.", "muted")); return; }
         var context = invoice.context(); var quote = invoice.quote();
         details.getChildren().add(label("#" + context.sessionId() + " · " + context.plate(), "billing-detail-title"));
-        if (settlement != null) {
-            var open = new Button("Open payment / exit"); open.setId("open-settlement");
-            open.setOnAction(event -> settlement.accept(invoice)); details.getChildren().add(open);
-        }
         details.getChildren().add(label(money(invoice.currency(), quote.parkingAmount()), "billing-amount"));
         details.getChildren().add(label(route(quote.settlementRoute()), "mode-tag"));
         detail("User category", category(context.category()));

@@ -166,12 +166,21 @@
 .gate-table .table-row-cell { -fx-background-color: white; -fx-border-color: transparent transparent #e3ebf3 transparent; }
 .gate-table .table-row-cell:filled:selected { -fx-background-color: #dcecff; -fx-border-color: transparent transparent #c0dafa #1566f0; }
 .gate-table .table-cell { -fx-text-fill: #142b4b; -fx-alignment: center-left; -fx-padding: 0 5; }
-.gate-details { -fx-padding: 12; }
+.gate-details { -fx-padding: 13; }
+.gate-journey-scroll, .gate-journey-scroll > .viewport { -fx-background-color: white; }
+.gate-empty { -fx-padding: 16; -fx-text-fill: #496783; }
+.gate-leg { -fx-padding: 9 10; -fx-background-radius: 8; -fx-border-radius: 8; }
+.gate-leg-drive { -fx-background-color: #fff7e8; -fx-border-color: #f0d3a0; }
+.gate-leg-park { -fx-background-color: #eef3f8; -fx-border-color: #cfdeeb; }
+.gate-leg-walk { -fx-background-color: #eaf8ef; -fx-border-color: #bde1cc; }
+.gate-leg-title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #3f5871; }
+.gate-leg-place { -fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #10213d; }
+.gate-flight-link { -fx-font-size: 12px; -fx-text-fill: #155e63; -fx-underline: true; -fx-cursor: hand; }
+.gate-leg-note { -fx-font-size: 12px; -fx-text-fill: #254763; }
+.gate-legend-drive { -fx-text-fill: #935200; }
+.gate-legend-park { -fx-text-fill: #142b4b; }
+.gate-legend-walk { -fx-text-fill: #12684d; }
 .gate-subject { -fx-font-size: 29px; -fx-font-weight: bold; -fx-text-fill: #10213d; }
-.gate-path { -fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: #254763; }
-.gate-metadata { -fx-border-color: #c6d5e5 transparent transparent transparent; -fx-padding: 8 2 0; }
-.gate-detail-value { -fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: #10213d; }
-.gate-status { -fx-padding: 8 10; -fx-background-radius: 7; -fx-font-weight: bold; }
 .gate-status-preview { -fx-background-color: #fff0c9; -fx-text-fill: #935200; }
 .gate-status-confirmed { -fx-background-color: #e0f4e8; -fx-text-fill: #12684d; }
 .gate-status-neutral { -fx-background-color: #edf2f7; -fx-text-fill: #46647e; }
@@ -179,10 +188,41 @@
 .nav-tab:selected .gate-nav-icon { -fx-stroke: white; }
 .gate-pill { -fx-padding: 3 7; -fx-background-radius: 6; -fx-font-weight: bold; }
 .gate-pill.gate-status-preview { -fx-background-color: #e2edff; -fx-text-fill: #1748a0; }
-.gate-detail-icon { -fx-fill: transparent; -fx-stroke: #365b7a; -fx-stroke-width: 1.6; -fx-stroke-line-join: round; -fx-stroke-line-cap: round; }
-.gate-icon-frame { -fx-min-width: 43; -fx-min-height: 42; -fx-background-color: #eff5fb; -fx-background-radius: 8; }
+.gate-vehicle-car { -fx-background-color: #e2edff; -fx-text-fill: #1748a0; }
+.gate-vehicle-motorcycle { -fx-background-color: #f1e7ff; -fx-text-fill: #5a2c91; }
+.gate-vehicle-commercial { -fx-background-color: #ffe8cc; -fx-text-fill: #8a410d; }
+.gate-vehicle-dimensions { -fx-font-size: 13px; -fx-text-fill: #254763; }
 .nav-tab { -fx-min-width: 132; -fx-min-height: 38; -fx-font-size: 13px; }
 .header-kpi .progress-bar { -fx-pref-height: 8; }
 
 .gate-bay-before { -fx-text-fill: #a23938; -fx-font-size: 11px; }
-.gate-bay-after { -fx-text-fill: #0b6959; -fx-font-weight: bold; -fx-font-size: 11px; }
+
+.ops-page { -fx-padding: 16 20; }
+.ops-detail { -fx-padding: 14; -fx-background-color: white; }
+.ops-metric { -fx-padding: 9 13; }
+.ops-value { -fx-font-size: 21px; -fx-font-weight: bold; -fx-text-fill: #085c66; }
+.ops-feedback { -fx-text-fill: #496783; }
+.ops-primary { -fx-background-color: #085c66; -fx-text-fill: white; }
+.ops-primary:hover { -fx-background-color: #0d717a; }
+.ops-tabs > .tab-header-area > .tab-header-background { -fx-background-color: #e5edf5; }
+.ops-tabs > .tab-header-area > .headers-region > .tab { -fx-background-color: #e5edf5; }
+.ops-tabs > .tab-header-area > .headers-region > .tab:selected { -fx-background-color: white; }
+.ops-exit-waiting { -fx-background-color: #fff0c9; -fx-text-fill: #935200; }
+
+.ops-chart { -fx-background-color: white; }
+.ops-page .titled-pane > .title {
+    -fx-background-color: #e5edf5; -fx-background-radius: 6; -fx-padding: 7 9;
+}
+.ops-page .titled-pane > .content {
+    -fx-background-color: white; -fx-border-color: #dce5ef; -fx-padding: 8;
+}
+
+.scenario-scroll, .scenario-scroll > .viewport { -fx-background-color: transparent; -fx-padding: 0; }
+.scenario-form { -fx-padding: 0 2 2 0; }
+.scenario-field-label { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #3f5871; }
+.scenario-number { -fx-alignment: center-right; }
+.scenario-actions {
+    -fx-padding: 9 12;
+    -fx-background-color: white; -fx-background-radius: 9;
+    -fx-border-color: #dce5ef; -fx-border-radius: 9;
+}

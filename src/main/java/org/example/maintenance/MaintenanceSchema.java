@@ -12,7 +12,7 @@ import java.sql.*;
 
 public final class MaintenanceSchema {
     private MaintenanceSchema() { }
-    public static boolean enabled() { return Boolean.getBoolean("parking.localMaintenance"); }
+    public static boolean enabled() { return Boolean.parseBoolean(System.getProperty("parking.localMaintenance", "true")); }
     public static void initialize(Connection c) throws SQLException, IOException {
         if (!c.getAutoCommit()) throw new SQLException("Initialize maintenance tables before starting transactions");
         try (var input = MaintenanceSchema.class.getResourceAsStream("/maintenance-schema.sql"); var q = c.createStatement()) {

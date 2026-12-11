@@ -65,7 +65,8 @@ final class SettlementAudit {
                 FROM parking_simulation.settlement_operation o
                 JOIN parking_simulation.sim_session s ON s.session_id=o.session_id
                 JOIN parking_simulation.sim_run r ON r.run_id=s.run_id
-                WHERE o.operation_kind IN ('DIGITAL','AUTOMATIC','GATE_REQUEST')
+                WHERE r.layout_database=DATABASE()
+                  AND o.operation_kind IN ('DIGITAL','AUTOMATIC','GATE_REQUEST')
                   AND o.status IN ('SUCCESS','DECLINED','ERROR','NOTHING_DUE','ALLOW')
                 """);
             q.executeUpdate("""
@@ -76,7 +77,7 @@ final class SettlementAudit {
                 JOIN parking_simulation.settlement_gate_permit p ON p.permit_id=o.provider_reference
                 JOIN parking_simulation.sim_session s ON s.session_id=p.session_id
                 JOIN parking_simulation.sim_run r ON r.run_id=s.run_id
-                WHERE o.operation_kind='GATE_PASS' AND o.status='PASSED'
+                WHERE r.layout_database=DATABASE() AND o.operation_kind='GATE_PASS' AND o.status='PASSED'
                 """);
             q.executeUpdate("""
                 INSERT IGNORE INTO parking_simulation.settlement_operation_context
@@ -89,7 +90,8 @@ final class SettlementAudit {
                 JOIN parking_simulation.sim_run r ON r.run_id=i.run_id
                 WHERE o.operation_kind='MONTHLY' AND o.status='SUCCESS' AND o.subject=e.user_id AND o.currency=e.currency
                 GROUP BY o.operation_id,o.virtual_at
-                HAVING COUNT(DISTINCT r.run_id)=1 AND COUNT(DISTINCT e.billing_month)=1
+                HAVING COUNT(DISTINCT r.run_id)=1 AND MIN(r.layout_database)=DATABASE()
+                   AND COUNT(DISTINCT e.billing_month)=1
                    AND COUNT(DISTINCT e.user_id)=1 AND COUNT(DISTINCT e.currency)=1 AND SUM(e.amount)=MAX(o.amount)
                 """);
             q.executeUpdate("""
@@ -98,7 +100,8 @@ final class SettlementAudit {
                 FROM parking_simulation.settlement_monthly_entry e
                 JOIN parking_simulation.settlement_operation_context x ON x.operation_id=e.paid_operation
                 JOIN parking_simulation.settlement_operation o ON o.operation_id=x.operation_id
-                WHERE o.operation_kind='MONTHLY' AND o.status='SUCCESS'
+                JOIN parking_simulation.billing_invoice i ON i.session_id=e.session_id AND i.run_id=x.run_id
+                WHERE x.layout_database=DATABASE() AND o.operation_kind='MONTHLY' AND o.status='SUCCESS'
                 """);
         }
     }

@@ -19,6 +19,8 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import org.example.security.SecurityService;
 
+import org.example.ui.OperationsView;
+
 public final class SecurityPanel extends BorderPane implements AutoCloseable {
     private static final int SIZE=25;
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
@@ -39,24 +41,28 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
             assign=new Button("Assign / reassign"),start=new Button("Start handling"),send=new Button("Submit field feedback"),
             reviewReturn=new Button("Return for follow-up"),close=new Button("Review & close"),reopen=new Button("Reopen case"),
             addNote=new Button("Add note"),previous=new Button("Previous"),next=new Button("Next");
+    private FlowPane assignmentActions, patrolActions, reviewActions;
+    private Button access;
     private long run=-1,total,detailTicket,observedClock=Long.MIN_VALUE;
     private int page;
     private boolean busy,closed,refreshPending;
     public SecurityPanel(SecurityService service,org.example.security.AccessibilityService accessibilityService,Runnable changed){
-        this.service=service;this.changed=changed;setPadding(new Insets(18,24,18,24));
+        this.service=service;this.changed=changed;getStyleClass().add("ops-page");
         getStylesheets().add(SecurityPanel.class.getResource("/security-operations.css").toExternalForm());
         identity.getItems().setAll(ACTORS);identity.setValue(CENTER);identity.setId("security-identity");
         accessibility=new AccessibilityPanel(accessibilityService,service,identity::getValue,()->{changed.run();refresh();},this::openCase);
         state.getItems().add("ALL");for(State s:State.values())state.getItems().add(s.name());state.setValue("ALL");state.setId("security-state");
         search.setPromptText("Bay, plate or #case ID");search.setPrefWidth(230);search.setId("security-search");
-        var title=new Label("Security reports & field feedback");title.getStyleClass().add("section-title");
-        var roleHint=new Label("LOCAL DEMO IDENTITIES · Patrol reports → control center assigns → assigned patrol handles → control center reviews");roleHint.setWrapText(true);
+        var title=new Label("Security");title.getStyleClass().add("gate-page-title");
         feedback.setWrapText(true);summary.getStyleClass().add("security-summary");
-        var head=new VBox(8,title,roleHint,new FlowPane(9,9,new Label("Act as"),identity,mine,search,state,refresh,reset),summary,feedback);
+        for (Label line : List.of(summary, feedback)) {
+            line.managedProperty().bind(line.textProperty().isNotEmpty());
+        }
+        var head=new VBox(8,title,new FlowPane(8,8,new Label("Act as"),identity,search,state,mine,refresh,reset),summary,feedback);
         head.setPadding(new Insets(0,0,12,0));setTop(head);
-        table.setId("security-cases");table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.setId("security-cases");table.getStyleClass().add("gate-table");table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         column("Case / category",160,b->"#"+b.id()+"\n"+b.category());column("Bay / plate",145,b->b.spot()+"\n"+b.plate());
-        column("State",135,b->b.state().name());column("Assigned patrol",110,b->b.assigned()==null?"—":b.assigned());column("Origin",100,Case::origin);
+        column("State",132,b->b.state().name().replace('_',' '));column("Patrol",95,b->b.assigned()==null?"—":b.assigned());
         table.setPlaceholder(new Label("No matching cases. Submit a patrol report or advance the simulation to detect incidents."));
         table.getSelectionModel().selectedItemProperty().addListener((o,old,b)->inspect(b));
         assignee.getItems().setAll(PATROL_ONE.id(),PATROL_TWO.id());assignee.getSelectionModel().selectFirst();assignee.setId("security-assignee");
@@ -66,26 +72,45 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
         selection.getStyleClass().add("security-selection");
         assign.setId("assign-security-case");start.setId("start-security-case");send.setId("feedback-security-case");reviewReturn.setId("return-security-case");
         close.setId("close-security-case");reopen.setId("reopen-security-case");addNote.setId("note-security-case");
-        var actions=new VBox(9,new FlowPane(8,8,new Label("Assign to"),assignee,assign),new FlowPane(8,8,start,new Label("Field outcome"),outcome,send),
-                new FlowPane(8,8,reviewReturn,close,reopen,addNote));
-        var access=new Button("Open accessibility check");access.setId("open-accessibility-check");actions.getChildren().add(access);
+        assignmentActions = new FlowPane(8, 8, new Label("Patrol"), assignee, assign);
+        patrolActions = new FlowPane(8, 8, start, outcome, send);
+        reviewActions = new FlowPane(8, 8, reviewReturn, close, reopen);
+        access = new Button("Open accessibility check");
+        access.setId("open-accessibility-check");
+        var actions = new VBox(8, assignmentActions, patrolActions, reviewActions, new HBox(8, addNote, access));
+        for (var row : actions.getChildren()) row.managedProperty().bind(row.visibleProperty());
+        for (var control : List.of(start, outcome, send, reviewReturn, close, reopen, addNote, access)) {
+            control.managedProperty().bind(control.visibleProperty());
+        }
         access.setOnAction(e->{Case k=selected();if(k!=null&&k.category().equals(org.example.security.AccessibilityService.CATEGORY)){accessibility.selectCase(k);tabs.getSelectionModel().select(2);}});
-        var safety=new Label("Closing a case does not waive a fine or move a vehicle. Sensor-linked cases need the original condition to clear before control-center closure.");safety.setWrapText(true);safety.getStyleClass().add("muted");
-        var detail=new VBox(10,selection,facts,new Separator(),new Label("Action / field feedback"),note,actions,safety,new Separator(),new Label("Case history · latest 100"),history);
-        detail.getStyleClass().add("security-card");detail.setMinWidth(370);detail.setPrefWidth(520);
-        var detailScroll=new ScrollPane(detail);detailScroll.setFitToWidth(true);detailScroll.setMinWidth(390);
-        var cases=new BorderPane();var split=new SplitPane(table,detailScroll);split.setDividerPositions(.58);cases.setCenter(split);
+        var caseHistory = new TitledPane("Case history", history);
+        caseHistory.setExpanded(false);
+        caseHistory.visibleProperty().bind(table.getSelectionModel().selectedItemProperty().isNotNull());
+        caseHistory.managedProperty().bind(caseHistory.visibleProperty());
+        var noteTitle = new Label("Action note");
+        noteTitle.visibleProperty().bind(note.visibleProperty());
+        noteTitle.managedProperty().bind(note.visibleProperty());
+        note.managedProperty().bind(note.visibleProperty());
+        var detail = new VBox(10, selection, facts, noteTitle, note, actions, caseHistory);
+        detail.getStyleClass().add("ops-detail");
+        var selectedCase = OperationsView.section("Selected case", OperationsView.scroll(detail));
+        selectedCase.setMinWidth(360);
+        var cases = new BorderPane();
+        var split = new SplitPane(OperationsView.section("Cases", table), selectedCase);
+        split.setDividerPositions(.52);
+        cases.setCenter(split);
         var pages=new HBox(12,previous,pager,next);pages.setPadding(new Insets(10,0,0,0));cases.setBottom(pages);
         category.getItems().setAll(CATEGORIES);category.getSelectionModel().selectFirst();category.setId("security-report-category");
         spot.setPromptText("Existing bay ID, e.g. WEST-L08-01");spot.setId("security-report-bay");plate.setPromptText("Observed plate (optional)");plate.setId("security-report-plate");
         report.setPromptText("What was observed, assistance needed and location details (1–500 characters)");report.setWrapText(true);report.setPrefRowCount(5);report.setId("security-report-description");
         create.setId("submit-security-report");
-        var reportHint=new Label("Reports are sent to the control-center inbox. Existing sensor incidents already appear in Cases; add notes there to avoid a duplicate report.");reportHint.setWrapText(true);
-        var reportBox=new VBox(12,new Label("Report an observation or request assistance"),reportHint,
+        create.getStyleClass().add("ops-primary");
+        var reportBox=new VBox(10,
                 new FlowPane(12,10,new Label("Category"),category),new Label("Bay"),spot,new Label("Plate"),plate,new Label("Observation / assistance request"),report,create);
         reportBox.setPadding(new Insets(16));reportBox.setMaxWidth(850);
-        var reportScroll=new ScrollPane(reportBox);reportScroll.setFitToWidth(true);
-        tabs.getTabs().setAll(new Tab("Cases & handling",cases),new Tab("New patrol report",reportScroll),new Tab("Accessibility",accessibility));tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
+        var reportScroll=OperationsView.section("New patrol report", OperationsView.scroll(reportBox));
+        tabs.getStyleClass().add("ops-tabs");
+        tabs.getTabs().setAll(new Tab("Cases",cases),new Tab("New report",reportScroll),new Tab("Accessibility",accessibility));tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
         tabs.getSelectionModel().selectedIndexProperty().addListener((o,old,index)->{if(index.intValue()==2)accessibility.refresh();});
         refresh.setOnAction(e->refresh());search.setOnAction(e->{page=0;refresh();});state.setOnAction(e->{page=0;refresh();});mine.setOnAction(e->{page=0;refresh();});
         identity.setOnAction(e->{mine.setSelected(identity.getValue().role()==Role.MOBILE_SECURITY);page=0;buttons();refresh();accessibility.refresh();});
@@ -153,6 +178,21 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
         start.setDisable(unavailable||!owner||b.state()!=State.ASSIGNED);send.setDisable(unavailable||!owner||b.state()!=State.IN_PROGRESS||b.category().equals(org.example.security.AccessibilityService.CATEGORY));
         reviewReturn.setDisable(unavailable||!center||b.state()!=State.AWAITING_REVIEW);close.setDisable(unavailable||!center||b.state()!=State.AWAITING_REVIEW);
         reopen.setDisable(unavailable||!center||b.state()!=State.CLOSED);addNote.setDisable(unavailable||b.state()==State.CLOSED);
+        if (!busy) {
+            assignmentActions.setVisible(!assign.isDisabled());
+            start.setVisible(!start.isDisabled());
+            outcome.setVisible(!send.isDisabled());
+            send.setVisible(!send.isDisabled());
+            patrolActions.setVisible(start.isVisible() || send.isVisible());
+            reviewReturn.setVisible(!reviewReturn.isDisabled());
+            close.setVisible(!close.isDisabled());
+            reopen.setVisible(!reopen.isDisabled());
+            reviewActions.setVisible(reviewReturn.isVisible() || close.isVisible() || reopen.isVisible());
+            addNote.setVisible(!addNote.isDisabled());
+            access.setVisible(b != null && b.category().equals(org.example.security.AccessibilityService.CATEGORY));
+            note.setVisible(b != null && (assignmentActions.isVisible() || patrolActions.isVisible()
+                    || reviewActions.isVisible() || addNote.isVisible()));
+        }
     }
     private Case selected(){return table.getSelectionModel().getSelectedItem();}
     private void column(String name,int width,Function<Case,String> value){var c=new TableColumn<Case,String>(name);c.setPrefWidth(width);c.setSortable(false);c.setCellValueFactory(v->new ReadOnlyStringWrapper(value.apply(v.getValue())));table.getColumns().add(c);}

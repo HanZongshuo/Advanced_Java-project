@@ -100,7 +100,7 @@ public final class ArrivalSimulator {
     private static FlightChoice chooseFlight(Connection connection, long runId, long at, SplittableRandom random,
             java.util.Set<String> terminals) throws SQLException {
         String sql = """
-                SELECT flight_id, terminal_id, direction, scheduled_at, flight_number
+                SELECT flight_id, terminal_id, direction, scheduled_at, flight_number, airline_code, remote_airport_code
                 FROM parking_simulation.sim_flight WHERE run_id = ? AND scheduled_at >= ?
                 ORDER BY scheduled_at, flight_id LIMIT 80
                 """;
@@ -111,7 +111,8 @@ public final class ArrivalSimulator {
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
                     choices.add(new FlightChoice(rows.getLong(1), rows.getString(2),
-                            "DEPARTURE".equals(rows.getString(3)), rows.getLong(4), rows.getString(5)));
+                            "DEPARTURE".equals(rows.getString(3)), rows.getLong(4), rows.getString(5),
+                            rows.getString(6), rows.getString(7)));
                 }
             }
         }
@@ -141,10 +142,24 @@ public final class ArrivalSimulator {
             boolean subscriptionActive) {
     }
 
-    record FlightChoice(long id, String terminalId, boolean departure, long scheduledAt, String number) {
+    record FlightChoice(long id, String terminalId, boolean departure, long scheduledAt, String number,
+            String airline, String remoteAirport) {
     }
 
     public record Request(Driver driver, Dimensions size, FlightChoice flight, boolean subscriptionValid, boolean electric,
             boolean charging, boolean accessible, long expectedSeconds, long nextArrivalDelay, long parkDelay) {
+        private static final Dimensions STANDARD_CAR_LIMIT = new Dimensions(260, 530, 230);
+
+        public VehicleType vehicleType() {
+            if (driver.vehicleType() == VehicleType.MOTORCYCLE) {
+                return VehicleType.MOTORCYCLE;
+            }
+            if (size.widthCm() > STANDARD_CAR_LIMIT.widthCm()
+                    || size.lengthCm() > STANDARD_CAR_LIMIT.lengthCm()
+                    || size.maxHeightCm() > STANDARD_CAR_LIMIT.maxHeightCm()) {
+                return VehicleType.COMMERCIAL;
+            }
+            return VehicleType.CAR;
+        }
     }
 }

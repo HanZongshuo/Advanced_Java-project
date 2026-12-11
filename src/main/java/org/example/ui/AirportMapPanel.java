@@ -127,7 +127,8 @@ final class AirportMapPanel extends VBox {
 
     void update(Map<String, AirportDashboard.Occupancy> counts, String selectedZone, SimulationView view) {
         this.view = view;
-        exitGate.setText(String.format("Exit  →  %,d en route", view.exitFlow().enRoute().size()));
+        exitGate.setText(String.format("Exit  →  %,d driving · %,d waiting",
+                view.exitFlow().enRoute().size(), view.exitFlow().waiting().size()));
         var selected = airport.zones().get(selectedZone);
         terminals.forEach((id, label) -> label.pseudoClassStateChanged(SELECTED,
                 selected != null && selected.terminalIds().contains(id)));
@@ -183,8 +184,16 @@ final class AirportMapPanel extends VBox {
         }
         List<SimulationView.Departure> leaving = view.exitFlow().enRoute();
         for (var departure : leaving.stream().limit(14).toList()) {
-            double x = width * 0.20 + departure.progress(view.shownAt()) * (width * 0.75 - 24);
+            double x = width * 0.20 + departure.progress(view.shownAt()) * (width * 0.62 - 24);
             g.setFill(Color.web("#126e64"));
+            g.fillRoundRect(x - 9, bottom - 5, 18, 10, 4, 4);
+            g.setFill(Color.WHITE);
+            g.fillRoundRect(x + 2, bottom - 3, 4, 6, 2, 2);
+        }
+        int waiting = Math.min(4, view.exitFlow().waiting().size());
+        for (int index = 0; index < waiting; index++) {
+            double x = width - 25 - index * 21;
+            g.setFill(Color.web("#c66c0b"));
             g.fillRoundRect(x - 9, bottom - 5, 18, 10, 4, 4);
             g.setFill(Color.WHITE);
             g.fillRoundRect(x + 2, bottom - 3, 4, 6, 2, 2);

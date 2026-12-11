@@ -137,7 +137,9 @@ final class SpotAllocator {
 
         Dimensions bay = spot.dimensions();
         Dimensions vehicle = request.size();
-        if (spot.vehicleType() != request.driver().vehicleType() || bay == null
+        VehicleType vehicleType = request.vehicleType();
+        if (spot.vehicleType() != vehicleType || bay == null
+                || (vehicleType == VehicleType.COMMERCIAL && spot.spotType() != ParkingSpot.SpotType.COMMERCIAL)
                 || vehicle.widthCm() > bay.widthCm() || vehicle.lengthCm() > bay.lengthCm()
                 || vehicle.maxHeightCm() > bay.maxHeightCm()
                 || (request.charging() && !spot.chargingAvailable())
@@ -149,7 +151,7 @@ final class SpotAllocator {
                 request.subscriptionValid() && request.driver().category() == UserType.AIRPORT_EMPLOYEE;
             case AIRLINE_STAFF_RESERVED ->
                 request.subscriptionValid() && request.driver().category() == UserType.AIRLINE_STAFF;
-            case COMMERCIAL -> request.driver().vehicleType() == VehicleType.COMMERCIAL;
+            case COMMERCIAL -> vehicleType == VehicleType.COMMERCIAL;
             case GENERAL, LONG_TERM -> true;
         };
     }

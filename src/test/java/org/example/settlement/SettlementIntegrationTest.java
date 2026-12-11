@@ -1,3 +1,9 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.settlement;
 
 import static org.example.settlement.Settlement.*;
@@ -8,7 +14,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.example.model.User.UserType;
-import org.example.settlement.demo.DemoData;
+import org.example.integration.SettlementTestData;
 
 /** Real MySQL checks restricted to a separately owned target/settlement-it/data server. */
 public final class SettlementIntegrationTest {
@@ -22,8 +28,8 @@ public final class SettlementIntegrationTest {
         if (URL == null || DIRECTORY == null || !java.nio.file.Path.of(DIRECTORY).endsWith(java.nio.file.Path.of("target", "settlement-it", "data")))
             throw new IllegalStateException("An isolated settlement-it URL and data directory are required");
         Class.forName("com.mysql.cj.jdbc.Driver");
-        try (var c = DriverManager.getConnection(URL, "root", "")) { DemoData.initialize(c, DIRECTORY, false); DemoData.newRun(c); }
-        service = new SettlementService(SettlementIntegrationTest::connect, DemoData.AIRPORT, PaymentGateway.simulated());
+        try (var c = DriverManager.getConnection(URL, "root", "")) { SettlementTestData.initialize(c, DIRECTORY); SettlementTestData.newRun(c); }
+        service = new SettlementService(SettlementIntegrationTest::connect, SettlementTestData.AIRPORT, PaymentGateway.simulated());
         run("ordinary fee plus fine, decline/error, stale amount, successful payment and one gate passage", SettlementIntegrationTest::ordinary);
         run("subscription debit and immediate digital fine are separate", SettlementIntegrationTest::subscriber);
         run("staff monthly accrual, month boundary, failed debit, retry and duplicate batch", SettlementIntegrationTest::monthly);
@@ -45,12 +51,12 @@ public final class SettlementIntegrationTest {
     }
 
     private static Connection connect() throws SQLException {
-        var c = DriverManager.getConnection(URL, "root", ""); c.setCatalog(DemoData.DATABASE); return c;
+        var c = DriverManager.getConnection(URL, "root", ""); c.setCatalog(SettlementTestData.DATABASE); return c;
     }
     private static Fixture fixture(UserType category, long seconds, boolean verified, boolean subscribed) throws Exception {
         try (var c = connect()) {
             String user = "IT-" + PREFIX + "-" + (++sequence), plate = "IT-" + PREFIX + "-" + sequence;
-            return new Fixture(DemoData.session(c, user, plate, category, seconds, verified, subscribed), user, plate);
+            return new Fixture(SettlementTestData.session(c, user, plate, category, seconds, verified, subscribed), user, plate);
         }
     }
     private static Fixture ordinaryFixture() throws Exception { return fixture(UserType.OCCASIONAL, 7200, true, false); }
@@ -61,7 +67,7 @@ public final class SettlementIntegrationTest {
     }
     private static Result permit(Fixture f) throws Exception { return service.requestExit(key(), f.id(), f.plate(), "EXIT-1"); }
     private static void fine(Fixture f, String type, String value, String currency, boolean resolved) throws Exception {
-        try (var c = connect()) { DemoData.fine(c, f.id(), type, amount(value), currency, resolved); }
+        try (var c = connect()) { SettlementTestData.fine(c, f.id(), type, amount(value), currency, resolved); }
     }
 
     private static void ordinary() throws Exception {
@@ -102,7 +108,7 @@ public final class SettlementIntegrationTest {
     private static void monthly() throws Exception {
         Fixture first = fixture(UserType.AIRPORT_EMPLOYEE, 7200, true, false);
         Fixture second;
-        try (var c = connect()) { second = new Fixture(DemoData.session(c, first.user(), "IT-SECOND-" + PREFIX, UserType.AIRLINE_STAFF, 7200, true, false), first.user(), "IT-SECOND-" + PREFIX); }
+        try (var c = connect()) { second = new Fixture(SettlementTestData.session(c, first.user(), "IT-SECOND-" + PREFIX, UserType.AIRLINE_STAFF, 7200, true, false), first.user(), "IT-SECOND-" + PREFIX); }
         fine(first, "PARKING_OVERTIME", "50.00", "CNY", false);
         check(permit(first).status() == Status.DENY, "staff fine due immediately");
         check(service.quote(first.id()).monthlyPosted() && !service.quote(first.id()).monthlyPaid(), "receivable is not a paid charge");
@@ -111,7 +117,7 @@ public final class SettlementIntegrationTest {
         check(permit(first).status() == Status.ALLOW && count("settlement_monthly_entry", "user_id='" + first.user() + "'") == 2, "no duplicate monthly entries");
         String month = service.quote(first.id()).billingMonth();
         check(service.debitMonth(key(), first.user(), month, "CNY", Simulation.APPROVE).status() == Status.DENY, "month must be closed");
-        try (var c = connect()) { DemoData.advance(c, DIRECTORY, 60); }
+        try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
         check(service.debitMonth(key(), first.user(), month, "CNY", Simulation.DECLINE).status() == Status.DECLINED, "monthly failure");
         check(!service.quote(first.id()).monthlyPaid(), "failed batch leaves receivable unpaid");
         String batchKey = key(); Result result = service.debitMonth(batchKey, first.user(), month, "CNY", Simulation.APPROVE);
@@ -159,14 +165,14 @@ public final class SettlementIntegrationTest {
         Fixture f = ordinaryFixture(); pay(f, Simulation.APPROVE);
         var barrier = new SimulatedExitGate(service);
         check(barrier.request(key(), f.id(), f.plate(), "EXIT-1").status() == Status.ALLOW, "barrier permit");
-        try (var c = connect()) { DemoData.advance(c, DIRECTORY, 60); }
+        try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
         check(barrier.pass(key()).status() == Status.DENY && barrier.permitId() == null, "exact expiry closes gate");
         check(barrier.request(key(), f.id(), "OTHER", "EXIT-1").status() == Status.DENY && barrier.permitId() == null, "wrong plate cannot open barrier");
     }
     private static void legacyAndMissing() throws Exception {
         Fixture f = ordinaryFixture();
         try (var c = connect(); var q = c.prepareStatement("UPDATE parking_simulation.sim_session SET state='EXITED',exited_at=? WHERE session_id=?")) {
-            q.setLong(1, DemoData.now(c)); q.setLong(2, f.id()); q.executeUpdate();
+            q.setLong(1, SettlementTestData.now(c)); q.setLong(2, f.id()); q.executeUpdate();
         }
         check(permit(f).status() == Status.DENY && pay(f, Simulation.APPROVE).status() == Status.DENY, "legacy exit cannot be charged or reopened");
         check(service.requestExit(key(), Long.MAX_VALUE, "UNKNOWN", "EXIT-1").status() == Status.DENY, "missing session denied");
@@ -203,7 +209,7 @@ public final class SettlementIntegrationTest {
             q.execute("CREATE TRIGGER parking_simulation.settlement_it_reject BEFORE UPDATE ON parking_simulation.settlement_operation FOR EACH ROW BEGIN IF NEW.operation_id='" + id + "' AND NEW.status='SUCCESS' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intentional test failure'; END IF; END");
         }
         AtomicInteger calls = new AtomicInteger(); PaymentGateway delegate = PaymentGateway.simulated();
-        SettlementService failing = new SettlementService(SettlementIntegrationTest::connect, DemoData.AIRPORT, request -> { calls.incrementAndGet(); return delegate.charge(request); });
+        SettlementService failing = new SettlementService(SettlementIntegrationTest::connect, SettlementTestData.AIRPORT, request -> { calls.incrementAndGet(); return delegate.charge(request); });
         boolean failed = false;
         try { failing.payDigital(id, f.id(), amount("20.00"), Method.BANK_CARD, Simulation.APPROVE); } catch (SQLException expected) { failed = true; }
         check(failed && calls.get() == 1, "database failed after simulated approval");
@@ -224,7 +230,7 @@ public final class SettlementIntegrationTest {
         boolean rejected = false;
         try { wrong.quote(f.id()); } catch (SQLException expected) { rejected = true; }
         check(rejected, "foreign airport cannot read account");
-        var wrongDatabase = new SettlementService(() -> { var c = connect(); c.setCatalog("parking_simulation"); return c; }, DemoData.AIRPORT, PaymentGateway.simulated());
+        var wrongDatabase = new SettlementService(() -> { var c = connect(); c.setCatalog("parking_simulation"); return c; }, SettlementTestData.AIRPORT, PaymentGateway.simulated());
         rejected = false; try { wrongDatabase.quote(f.id()); } catch (SQLException expected) { rejected = true; }
         check(rejected, "foreign layout database blocked");
     }

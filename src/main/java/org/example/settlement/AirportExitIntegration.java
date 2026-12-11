@@ -11,7 +11,7 @@ import java.sql.SQLException;
 
 public final class AirportExitIntegration {
     private AirportExitIntegration() { }
-    public static boolean enabled() { return Boolean.getBoolean("parking.localSettlement"); }
+    public static boolean enabled() { return Boolean.parseBoolean(System.getProperty("parking.localSettlement", "true")); }
 
     public static boolean attempt(Connection c, String airport, long run, long at, long session, String plate) throws SQLException {
         if (AutomaticSettlement.enabled()) AutomaticSettlement.atExit(c, airport, run, at, session, plate);

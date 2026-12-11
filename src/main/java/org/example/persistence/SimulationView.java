@@ -188,18 +188,22 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
 
     private static ExitFlow readExitFlow(Connection connection, long runId, long time) throws SQLException {
         List<Departure> enRoute = new ArrayList<>();
+        List<Departure> waiting = new ArrayList<>();
         boolean gateLog = hasTable(connection, "settlement_airport_gate");
+        String gateJoin = gateLog
+                ? "LEFT JOIN parking_simulation.settlement_airport_gate g ON g.session_id = s.session_id" : "";
+        String gateFields = gateLog ? "g.arrived_at, g.gate_id, CASE WHEN g.checked_at <= ? THEN g.message END"
+                : "NULL, NULL, NULL";
         try (var query = connection.prepareStatement("""
-                SELECT s.plate, s.spot_id, s.left_spot_at, %s
+                SELECT s.session_id, s.plate, s.spot_id, s.left_spot_at, %s, %s
                 FROM parking_simulation.sim_session s
                 JOIN parking_simulation.sim_event e ON e.run_id = s.run_id AND e.event_type = 'EXIT'
                     AND e.reference_number = s.arrival_number
                 %s
                 WHERE s.run_id = ? AND s.left_spot_at <= ?
                     AND (s.exited_at IS NULL OR s.exited_at > ?)
-                ORDER BY e.executes_at, e.event_id
-                """.formatted(gateLog ? "COALESCE(g.arrived_at,e.executes_at)" : "e.executes_at",
-                        gateLog ? "LEFT JOIN parking_simulation.settlement_airport_gate g ON g.session_id=s.session_id AND g.arrived_at<=?" : ""))) {
+                ORDER BY 5, s.session_id
+                """.formatted(gateLog ? "COALESCE(g.arrived_at, e.executes_at)" : "e.executes_at", gateFields, gateJoin))) {
             int parameter = 1;
             if (gateLog) query.setLong(parameter++, time);
             query.setLong(parameter++, runId);
@@ -207,30 +211,39 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
             query.setLong(parameter, time);
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
-                    enRoute.add(new Departure(rows.getString(1), rows.getString(2), rows.getLong(3), rows.getLong(4)));
+                    Long gateAt = rows.getObject(6, Long.class);
+                    if (gateAt != null && gateAt <= time) {
+                        waiting.add(new Departure(rows.getLong(1), rows.getString(2), rows.getString(3),
+                                rows.getLong(4), gateAt, gateAt, rows.getString(7), rows.getString(8), ExitStage.WAITING));
+                    } else {
+                        enRoute.add(new Departure(rows.getLong(1), rows.getString(2), rows.getString(3),
+                                rows.getLong(4), rows.getLong(5), null, null, null, ExitStage.DRIVING));
+                    }
                 }
             }
         }
 
         List<Departure> recent = new ArrayList<>();
-        int total;
+        int total = 0;
         try (var query = connection.prepareStatement("""
-                SELECT plate, spot_id, left_spot_at, exited_at, COUNT(*) OVER () AS exited_count
-                FROM parking_simulation.sim_session
-                WHERE run_id = ? AND exited_at <= ?
-                ORDER BY exited_at DESC, session_id DESC LIMIT 6
-                """)) {
+                SELECT s.session_id, s.plate, s.spot_id, s.left_spot_at, s.exited_at,
+                       COUNT(*) OVER () AS exited_count, %s
+                FROM parking_simulation.sim_session s
+                %s
+                WHERE s.run_id = ? AND s.exited_at <= ?
+                ORDER BY s.exited_at DESC, s.session_id DESC LIMIT 12
+                """.formatted(gateLog ? "g.arrived_at, g.gate_id" : "NULL, NULL", gateJoin))) {
             query.setLong(1, runId);
             query.setLong(2, time);
             try (var rows = query.executeQuery()) {
-                total = 0;
                 while (rows.next()) {
                     total = rows.getInt("exited_count");
-                    recent.add(new Departure(rows.getString(1), rows.getString(2), rows.getLong(3), rows.getLong(4)));
+                    recent.add(new Departure(rows.getLong(1), rows.getString(2), rows.getString(3), rows.getLong(4),
+                            rows.getLong(5), rows.getObject(7, Long.class), rows.getString(8), null, ExitStage.EXITED));
                 }
             }
         }
-        return new ExitFlow(List.copyOf(enRoute), List.copyOf(recent), total);
+        return new ExitFlow(List.copyOf(enRoute), List.copyOf(waiting), List.copyOf(recent), total);
     }
 
     private static RejectionFlow readSpaceRejections(Connection connection, long runId, long time)
@@ -347,11 +360,26 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
             SpotStatus status, Long parkedOrDueAt, boolean charging, boolean accessible, boolean electric) {
     }
 
-    public record ExitFlow(List<Departure> enRoute, List<Departure> recent, int exited) {
-        public static final ExitFlow EMPTY = new ExitFlow(List.of(), List.of(), 0);
+    public record ExitFlow(List<Departure> enRoute, List<Departure> waiting, List<Departure> recent, int exited) {
+        public static final ExitFlow EMPTY = new ExitFlow(List.of(), List.of(), List.of(), 0);
     }
 
-    public record Departure(String plate, String spotId, long leftSpotAt, long exitAt) {
+    public enum ExitStage {
+        DRIVING("Driving to exit"), WAITING("Waiting at exit"), EXITED("Exited");
+
+        private final String label;
+
+        ExitStage(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+    }
+
+    public record Departure(long sessionId, String plate, String spotId, long leftSpotAt, long exitAt,
+            Long gateArrivedAt, String gate, String reason, ExitStage stage) {
         public double progress(long time) {
             return Math.clamp((time - leftSpotAt) / (double) Math.max(1, exitAt - leftSpotAt), 0, 1);
         }
