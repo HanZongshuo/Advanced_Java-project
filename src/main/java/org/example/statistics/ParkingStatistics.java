@@ -16,7 +16,7 @@ public final class ParkingStatistics {
     public enum OccupancyPeriod { HOUR, DAY }
     public enum VisitPeriod { DAY, MONTH }
     public record Run(long id, long start, long at) {
-        @Override public String toString() { return "Run #" + id; }
+        @Override public String toString() { var format = java.time.format.DateTimeFormatter.ofPattern("MMM dd HH:mm", Locale.ENGLISH).withZone(ZoneOffset.UTC); return "Run #" + id + " · " + format.format(Instant.ofEpochSecond(start)) + " – " + format.format(Instant.ofEpochSecond(at)); }
     }
     public record Options(List<Run> runs, List<String> zones) { }
     public record Request(long run, LocalDate from, LocalDate through, String zone, OccupancyPeriod occupancy, VisitPeriod visits) {

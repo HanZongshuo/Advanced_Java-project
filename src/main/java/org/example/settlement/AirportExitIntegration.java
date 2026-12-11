@@ -14,6 +14,11 @@ public final class AirportExitIntegration {
     public static boolean enabled() { return Boolean.parseBoolean(System.getProperty("parking.localSettlement", "true")); }
 
     public static boolean attempt(Connection c, String airport, long run, long at, long session, String plate) throws SQLException {
+        return attempt(c, airport, run, at, session, plate, new org.example.device.SimulatedExitGate());
+    }
+
+    public static boolean attempt(Connection c, String airport, long run, long at, long session, String plate, org.example.device.ExitGate gate) throws SQLException {
+        plate = gate.capturePlate(plate);
         if (AutomaticSettlement.enabled()) AutomaticSettlement.atExit(c, airport, run, at, session, plate);
         var service = new SettlementService(() -> { throw new SQLException("Use the airport event connection"); }, airport, PaymentGateway.simulated());
         var result = service.completeAirportExit(c, run, at, session, plate, "EXIT-1");
@@ -26,6 +31,8 @@ public final class AirportExitIntegration {
             q.setLong(1, session); q.setLong(2, at); q.setLong(3, at);
             q.setString(4, passed ? "PASSED" : "WAITING"); q.setString(5, result.message()); q.executeUpdate();
         }
-        return passed;
+        if (!passed) return false;
+        gate.open();
+        try { return gate.isOpen(); } finally { gate.close(); }
     }
 }

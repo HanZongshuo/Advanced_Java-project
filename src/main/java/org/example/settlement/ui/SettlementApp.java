@@ -64,7 +64,7 @@ public final class SettlementApp {
 
     private void showStage(Stage stage, Long initialSession) {
         service = new SettlementService(connections, airport, PaymentGateway.simulated());
-        var root = new BorderPane(); root.setPadding(new Insets(22));
+        var root = new BorderPane(); root.setPadding(new Insets(12));
         var heading = label("Payment & exit gate", "heading");
         var boundary = label("Pay digital fees and fines here. Use Play / Step in the airport dashboard to process the exit and scheduled debits.", "notice");
         var topRow = new HBox(12, heading, stretch(), clock, refresh); topRow.setAlignment(Pos.CENTER_LEFT);
@@ -80,7 +80,7 @@ public final class SettlementApp {
         });
         var left = new VBox(10, label("Issued parking invoices · latest 200", "section"), table,
                 label("Choose an invoice. Staff parking is accrued to a monthly account; fines remain payable at exit.", "muted"));
-        left.setPrefWidth(520); HBox.setHgrow(left, Priority.ALWAYS); VBox.setVgrow(table, Priority.ALWAYS);
+        left.setMinWidth(0); left.setPrefWidth(430); HBox.setHgrow(left, Priority.ALWAYS); VBox.setVgrow(table, Priority.ALWAYS);
         balance.getStyleClass().add("balance"); title.getStyleClass().add("section");
         gateState.getStyleClass().add("gate-state"); breakdown.setWrapText(true); explanation.setWrapText(true);
         method.getItems().setAll(Method.BANK_CARD, Method.MOBILE_PAYMENT, Method.SUBSCRIPTION_CARD); method.getSelectionModel().selectFirst();
@@ -92,10 +92,10 @@ public final class SettlementApp {
         var detail = new VBox(13, title, balance, breakdown, explanation, gateState,
                 new Separator(), paymentOptions, paymentActions,
                 new Separator(), label("Staff monthly account", "section"), monthActions);
-        detail.getStyleClass().add("card"); detail.setPrefWidth(610); detail.setMaxWidth(Double.MAX_VALUE);
-        var scroll = new ScrollPane(detail); scroll.setFitToWidth(true); scroll.setPrefWidth(635); HBox.setHgrow(scroll, Priority.ALWAYS);
-        var workbench = new BorderPane(); workbench.setCenter(new HBox(18, left, scroll));
-        log.setEditable(false); log.setWrapText(true); log.setPrefRowCount(4); log.setId("settlement-log");
+        detail.getStyleClass().add("card"); detail.setMinWidth(0); detail.setPrefWidth(480); detail.setMaxWidth(Double.MAX_VALUE);
+        var scroll = new ScrollPane(detail); scroll.setFitToWidth(true); scroll.setMinWidth(0); scroll.setPrefWidth(490); HBox.setHgrow(scroll, Priority.ALWAYS);
+        var workbench = new BorderPane(); workbench.setCenter(new HBox(10, left, scroll));
+        log.setEditable(false); log.setWrapText(true); log.setPrefRowCount(2); log.setId("settlement-log");
         var bottom = new VBox(6, label("Operation results · SIM references represent simulated receipts", "muted"), log);
         bottom.setPadding(new Insets(15, 0, 0, 0)); workbench.setBottom(bottom);
         var queries = new SettlementQueries(connections, airport);
@@ -126,9 +126,13 @@ public final class SettlementApp {
             act(() -> service.debitMonth(key(), current.userId(), period, current.currency(), answer));
         });
         refresh.setOnAction(event -> load(quote == null ? null : quote.sessionId()));
-        var scene = new Scene(root, 1280, 900);
+        var bounds = javafx.stage.Screen.getPrimary().getVisualBounds();
+        double width = Math.min(1100, bounds.getWidth() * .94);
+        double height = Math.min(760, bounds.getHeight() * .90);
+        var scene = new Scene(root, width, height);
         scene.getStylesheets().add(SettlementApp.class.getResource("/settlement-dashboard.css").toExternalForm());
-        stage.setTitle(airport + " Payment & Exit"); stage.setMinWidth(1050); stage.setMinHeight(730);
+        stage.setTitle(airport + " Payment & Exit"); stage.setMinWidth(Math.min(760, width)); stage.setMinHeight(Math.min(480, height));
+        stage.setResizable(true);
         stage.setScene(scene);
         stage.setOnHidden(event -> {
             closed = true;
@@ -138,6 +142,8 @@ public final class SettlementApp {
             if (automation != null) automation.close();
         });
         stage.show();
+        stage.setX(bounds.getMinX() + (bounds.getWidth() - stage.getWidth()) / 2);
+        stage.setY(bounds.getMinY() + (bounds.getHeight() - stage.getHeight()) / 2);
         load(initialSession);
     }
 

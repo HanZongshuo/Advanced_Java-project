@@ -72,6 +72,27 @@ final class ParkingLifecycleSimulator {
             }
             case RELOCATE -> {
                 String wrongSpot = ParkingEnforcement.activeWrongSpot(connection, run.id(), number);
+                // A deterministic 20% of wrong-parking drivers evade the patrol.
+                boolean evades = Math.floorMod(run.seed() ^ (number * 0x9E3779B97F4A7C15L), 5L) == 0;
+                if (evades) {
+                    var departure = spotDevice.detectDeparture(wrongSpot, session.plate());
+                    if (departure.occupied()) throw new SQLException("Wrong parking spot remains occupied");
+                    requireSpotTransition(connection, run.id(), wrongSpot, SpotStatus.UNAUTHORIZED, SpotStatus.AVAILABLE);
+                    if (!wrongSpot.equals(session.spotId())) {
+                        requireSpotTransition(connection, run.id(), session.spotId(), SpotStatus.PENDING, SpotStatus.AVAILABLE);
+                    }
+                    update(connection, """
+                            UPDATE parking_simulation.sim_session SET state = 'LEFT_SPOT',
+                                parked_at = ?, left_spot_at = ?, billable_seconds = ?
+                            WHERE session_id = ? AND state = 'PENDING'
+                            """, at - ParkingEnforcement.RELOCATION_SECONDS, at,
+                            ParkingEnforcement.RELOCATION_SECONDS, session.id());
+                    finishCheck(connection, run.id(), number, EventType.CHECK_ENTRY, ParkingViolation.ENTRY_TIMEOUT, at);
+                    // Keep the unauthorized-parking violation chargeable at exit.
+                    billing.issue(connection, session.id(), at);
+                    scheduleExit(connection, run, number, at, session, wrongSpot);
+                    break;
+                }
                 requireSpotTransition(connection, run.id(), wrongSpot, SpotStatus.UNAUTHORIZED,
                         wrongSpot.equals(session.spotId()) ? SpotStatus.PENDING : SpotStatus.AVAILABLE);
                 ParkingEnforcement.resolve(connection, run.id(), number, ParkingViolation.UNAUTHORIZED_PARKING, at);
@@ -96,11 +117,7 @@ final class ParkingLifecycleSimulator {
                 requireSpotTransition(connection, run.id(), session.spotId(), SpotStatus.OCCUPIED, SpotStatus.AVAILABLE);
                 finishCheck(connection, run.id(), number, EventType.CHECK_OVERTIME, ParkingViolation.PARKING_OVERTIME, at);
                 billing.issue(connection, session.id(), at);
-                SimulationRunner.enqueue(connection, run.id(), at + ParkingEnforcement.EXIT_LIMIT_SECONDS,
-                        EventType.CHECK_EXIT, number);
-                int travel = (settings == null ? ParkingEnforcement.demonstration(number, 13)
-                        : settings.occurs(run.seed(), number, 13, settings.exitDelay())) ? 480 : ParkingEnforcement.NORMAL_EXIT_SECONDS;
-                SimulationRunner.enqueue(connection, run.id(), at + travel, EventType.EXIT, number);
+                scheduleExit(connection, run, number, at, session, session.spotId());
             }
             case EXIT -> {
                 // Reaching the exit camera ends travel timeout, even while the driver is paying.
@@ -128,6 +145,21 @@ final class ParkingLifecycleSimulator {
             case ARRIVAL -> throw new IllegalArgumentException("Arrival is not a parking lifecycle event");
         }
         return true;
+    }
+
+    private void scheduleExit(Connection connection, SimulationRunner.Run run,
+            long number, long at, Session session, String departureSpot) throws SQLException {
+        double distance = airport == null ? 300 : airport.walkingDistanceMeters(
+                departureSpot, session.terminalId()).orElse(300);
+        double occupancy = SimulationRunner.travelOccupancy(connection);
+        boolean delayed = settings == null ? ParkingEnforcement.demonstration(number, 13)
+                : settings.occurs(run.seed(), number, 13, settings.exitDelay());
+        int timeout = TravelTimeCalculator.timeoutSeconds(distance, occupancy);
+        int travel = TravelTimeCalculator.travelSeconds(distance, occupancy, delayed,
+                run.seed() ^ (number * 0x9E3779B97F4A7C15L) ^ 13L);
+        if (delayed) travel = Math.max(travel, timeout + 1);
+        SimulationRunner.enqueue(connection, run.id(), at + timeout, EventType.CHECK_EXIT, number);
+        SimulationRunner.enqueue(connection, run.id(), at + travel, EventType.EXIT, number);
     }
 
     private static String airport(Connection connection, long run) throws SQLException {
@@ -199,7 +231,7 @@ final class ParkingLifecycleSimulator {
 
     private static Session readSession(Connection connection, long runId, long arrivalNumber) throws SQLException {
         try (var query = connection.prepareStatement("""
-                SELECT session_id, spot_id, expected_seconds, plate, state FROM parking_simulation.sim_session
+                SELECT session_id, spot_id, expected_seconds, plate, state, terminal_id FROM parking_simulation.sim_session
                 WHERE run_id = ? AND arrival_number = ?
                 """)) {
             query.setLong(1, runId);
@@ -208,7 +240,7 @@ final class ParkingLifecycleSimulator {
                 if (!rows.next()) {
                     throw new SQLException("Missing parking session for arrival " + arrivalNumber);
                 }
-                return new Session(rows.getLong(1), rows.getString(2), rows.getLong(3), rows.getString(4), rows.getString(5));
+                return new Session(rows.getLong(1), rows.getString(2), rows.getLong(3), rows.getString(4), rows.getString(5), rows.getString(6));
             }
         }
     }
@@ -224,6 +256,6 @@ final class ParkingLifecycleSimulator {
         }
     }
 
-    private record Session(long id, String spotId, long expectedSeconds, String plate, String state) {
+    private record Session(long id, String spotId, long expectedSeconds, String plate, String state, String terminalId) {
     }
 }

@@ -331,7 +331,24 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                 }
             }
         }
-        return new SecurityView(List.copyOf(notices), Map.copyOf(activeSpots));
+        var waivedParking = new HashMap<String, Violation>();
+        try (var query = connection.prepareStatement("""
+                SELECT * FROM parking_simulation.sim_violation
+                WHERE run_id = ? AND violation_type = 'UNAUTHORIZED_PARKING'
+                    AND detected_at <= ? AND resolved_at <= ?
+                ORDER BY detected_at, violation_id
+                """)) {
+            query.setLong(1, runId);
+            query.setLong(2, time);
+            query.setLong(3, time);
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    var violation = readViolation(rows);
+                    waivedParking.put(violation.assignedSpot(), violation);
+                }
+            }
+        }
+        return new SecurityView(List.copyOf(notices), Map.copyOf(activeSpots), Map.copyOf(waivedParking));
     }
 
     private static Violation readViolation(ResultSet rows) throws SQLException {
@@ -407,7 +424,11 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         }
     }
 
-    public record SecurityView(List<SecurityNotice> notices, Map<String, Violation> activeSpots) {
+    public record SecurityView(List<SecurityNotice> notices, Map<String, Violation> activeSpots,
+            Map<String, Violation> waivedParking) {
+        public SecurityView(List<SecurityNotice> notices, Map<String, Violation> activeSpots) {
+            this(notices, activeSpots, Map.of());
+        }
         public static final SecurityView EMPTY = new SecurityView(List.of(), Map.of());
     }
 

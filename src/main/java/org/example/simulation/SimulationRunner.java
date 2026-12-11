@@ -207,7 +207,7 @@ public final class SimulationRunner {
                     } else {
                         boolean completed = true;
                         if (event.type() == EventType.ARRIVAL) {
-                            arrive(connection, run, event, arrivals, allocator, settings,entryGate);
+                            arrive(connection, run, event, arrivals, allocator, settings,entryGate, airport);
                         } else {
                             completed = lifecycle.process(connection, run, event);
                         }
@@ -369,12 +369,7 @@ public final class SimulationRunner {
                 """)) {
             if (!rows.next() || rows.getBoolean(1)) return;
         }
-        try (var statement = connection.createStatement()) {
-            statement.execute("""
-                    ALTER TABLE parking_simulation.sim_run DROP INDEX layout_run,
-                    ADD INDEX layout_run (layout_database, airport_id, run_id)
-                    """);
-        }
+        throw new SQLException("Legacy sim_run index: run scripts/migrate-multiple-runs.sql as database administrator once.");
     }
 
     private static void restoreLayout(Connection connection, long runId) throws SQLException {
@@ -463,7 +458,7 @@ public final class SimulationRunner {
     }
 
     private static void arrive(Connection connection, Run run, Event event, ArrivalSimulator arrivals,
-            SpotAllocator allocator, ScenarioSettings settings,EntryGate entryGate) throws SQLException {
+            SpotAllocator allocator, ScenarioSettings settings,EntryGate entryGate, AirportConfiguration airport) throws SQLException {
         long at = event.at();
         long number = event.reference();
         var holds = Reservations.active(connection, run.id(), at);
@@ -509,11 +504,28 @@ public final class SimulationRunner {
             }
         }
         if (recommendation != null && entryGate.isOpen()) {
-            ParkingEnforcement.scheduleArrival(connection, run.id(), number,
-                    at + request.parkDelay() + recommendation.trafficDelay(),
-                    settings.occurs(run.seed(), number, 7, settings.entryDelay()));
+            double distance = airport.walkingDistanceMeters(recommendation.spotId(),
+                    request.flight().terminalId()).orElse(300);
+            double occupancy = travelOccupancy(connection);
+            boolean delayed = settings.occurs(run.seed(), number, 7, settings.entryDelay());
+            int travel = TravelTimeCalculator.travelSeconds(distance, occupancy, delayed,
+                    run.seed() ^ (number * 0x9E3779B97F4A7C15L));
+            int timeout = TravelTimeCalculator.timeoutSeconds(distance, occupancy);
+            if (delayed) travel = Math.max(travel, timeout + 1);
+            enqueue(connection, run.id(), at + timeout, EventType.CHECK_ENTRY, number);
+            enqueue(connection, run.id(), at + travel, EventType.PARK, number);
 
             entryGate.close();
+        }
+    }
+
+    static double travelOccupancy(Connection connection) throws SQLException {
+        try (var query = connection.createStatement(); var rows = query.executeQuery("""
+                SELECT COUNT(*), SUM(CASE WHEN status IN ('PENDING','OCCUPIED','UNAUTHORIZED','BOOKED')
+                    THEN 1 ELSE 0 END) FROM mia_parking_spot
+                """)) {
+            if (!rows.next() || rows.getLong(1) == 0) return 0.0;
+            return rows.getLong(2) / (double) rows.getLong(1);
         }
     }
 

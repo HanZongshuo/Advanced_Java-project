@@ -57,7 +57,8 @@ final class SpotAllocator {
                     if (state == SpotStatus.PENDING) {
                         arriving++;
                         traffic[index] += 2;
-                    } else if (state == SpotStatus.OCCUPIED || state == SpotStatus.UNAUTHORIZED) {
+                    } else if (state == SpotStatus.OCCUPIED || state == SpotStatus.UNAUTHORIZED
+                            || state == SpotStatus.OVERTIME) {
                         parked++;
                         traffic[index]++;
                     } else if (state == SpotStatus.BOOKED) {
@@ -71,9 +72,8 @@ final class SpotAllocator {
             }
             double occupancyRate = (parked + arriving + held)
                     / (double) capacity;
-            if (bookedSpot == null
-                    ? 100L * (parked + arriving + held) >= (long) capacity * airport.settings().allocationStopPercent()
-                    : !zone.spotIds().contains(bookedSpot)) {
+            if (100L * (parked + arriving + held) >= (long) capacity * airport.settings().allocationStopPercent()
+                    || (bookedSpot != null && !zone.spotIds().contains(bookedSpot))) {
                 continue;
             }
             int trafficDelay = airport.settings().entryDelaySeconds(capacity, parked, arriving);
@@ -120,6 +120,10 @@ final class SpotAllocator {
                     }
                 }
             }
+        }
+        // If the reserved bay cannot be used, try other eligible zones.
+        if (best == null && bookedSpot != null) {
+            return recommend(request, time, states, null, closedLanes, accessibleAuthorized);
         }
         return best;
     }

@@ -4,14 +4,14 @@
  * Yuxuan Ma 2026248004
  * Qing Wang 2026248075
  */
+
 package org.example.model;
 
-/** Demonstration penalties in CNY, recorded separately from parking fees. */
 public enum ParkingViolation {
-    UNAUTHORIZED_PARKING("Unauthorized parking", 100),
+    UNAUTHORIZED_PARKING("Unauthorized parking", 1000),
     ENTRY_TIMEOUT("Timeout on way to bay", 30),
     EXIT_TIMEOUT("Timeout on way to exit", 30),
-    PARKING_OVERTIME("Declared parking time exceeded", 50);
+    PARKING_OVERTIME("Declared parking time exceeded", 500);
 
     public static final String CURRENCY = "CNY";
 

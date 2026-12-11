@@ -121,6 +121,7 @@ public final class AirportDashboard {
     private final VBox zoneExitFeed = new VBox(6);
     private final Label zoneTitle = sectionTitle("");
     private final Label zoneSummary = new Label();
+    private final Label laneSummary = new Label();
     private final TextField laneReopens = new TextField();
     private final Label laneClosureStatus = new Label();
     private final Button closeLaneButton = new Button("Close lane");
@@ -169,7 +170,7 @@ public final class AirportDashboard {
     private boolean busy;
     private boolean closed;
     private Request queued;
-    private double virtualFraction;
+    private final org.example.time.SimulationClock simulationClock = new org.example.time.SimulationClock();
 
     // Used only by the database worker.
     private SimulationRunner.Playback playback;
@@ -219,19 +220,24 @@ public final class AirportDashboard {
     }
 
     public static void open(AirportConfiguration airport, MysqlAirportRepository repository) {
+        Locale.setDefault(Locale.ENGLISH);
         Platform.startup(() -> new AirportDashboard(airport, repository).show(new Stage()));
     }
 
     void show(Stage stage) {
-        var scene = new Scene(root, 1440, 900);
+        var bounds = javafx.stage.Screen.getPrimary().getVisualBounds();
+        var scene = new Scene(root, Math.min(1280, bounds.getWidth() - 40),
+                Math.min(800, bounds.getHeight() - 80));
         scene.getStylesheets().add(Objects.requireNonNull(
                 AirportDashboard.class.getResource("/parking-dashboard.css")).toExternalForm());
         stage.setTitle(airport.airportId() + " Parking");
-        stage.setMinWidth(1000);
-        stage.setMinHeight(680);
+        stage.setMinWidth(Math.min(1000, bounds.getWidth() - 40));
+        stage.setMinHeight(Math.min(680, bounds.getHeight() - 80));
+        stage.setResizable(true);
         stage.setScene(scene);
         stage.setOnHidden(event -> close());
         stage.show();
+        stage.centerOnScreen();
         request(Request.REFRESH);
         polling.play();
         pulse.play();
@@ -309,7 +315,7 @@ public final class AirportDashboard {
         play.setOnAction(event -> {
             issue.setText("");
             playing = !playing;
-            virtualFraction = 0;
+            simulationClock.reset();
             updateControls();
             if (!playing) {
                 request(Request.REFRESH);
@@ -396,7 +402,7 @@ public final class AirportDashboard {
         var laneScroll = scroll(laneCanvas);
         laneScroll.viewportBoundsProperty().addListener((obs, previous, bounds) -> laneCanvas.viewportWidth(bounds.getWidth()));
         VBox.setVgrow(laneScroll, Priority.ALWAYS);
-        var main = card(zoneTitle, zoneSummary, filters, laneScroll, legend());
+        var main = card(zoneTitle, zoneSummary, laneSummary, filters, laneScroll, legend());
 
         vehicleList.setPrefHeight(270);
         vehicleList.setPlaceholder(new Label("No assigned vehicles in this view"));
@@ -469,7 +475,7 @@ public final class AirportDashboard {
         boolean modeChange = (screen == Screen.REPLAY) != (next == Screen.REPLAY);
         if (modeChange || next == Screen.SETTINGS || next == Screen.STATISTICS || next == Screen.MAINTENANCE || next == Screen.SECURITY) {
             playing = false;
-            virtualFraction = 0;
+            simulationClock.reset();
             replayAt = next == Screen.REPLAY ? view.liveAt() : null;
             if (next == Screen.REPLAY) {
                 updatingReplayRuns = true;
@@ -551,10 +557,7 @@ public final class AirportDashboard {
     }
 
     private long elapsedVirtualSeconds() {
-        virtualFraction += speeds.getValue().multiplier();
-        long seconds = (long) virtualFraction;
-        virtualFraction -= seconds;
-        return seconds;
+        return simulationClock.advance(1, speeds.getValue().multiplier());
     }
 
     private void seekBy(long seconds) {
@@ -595,6 +598,9 @@ public final class AirportDashboard {
             List<org.example.security.SecurityOperations.Notice> patrolUpdates = List.of();
             String failure = null;
             try {
+                if (live && !recoveryStatusInitialized && playback == null) {
+                    playback = repository.openPlayback(airport);
+                }
                 if (live && (operation.seconds() > 0 || operation.step())) {
                     if (playback == null) {
                         playback = repository.openPlayback(airport);
@@ -604,6 +610,15 @@ public final class AirportDashboard {
                     } else {
                         playback.advance(operation.seconds());
                     }
+                }
+                boolean restored = playback != null && playback.isRestoredFromBackup();
+                if (!recoveryStatusInitialized && live) {
+                    Platform.runLater(() -> {
+                        if (!closed && !recoveryStatusInitialized) {
+                            recoveryStatus.setText(restored ? "Restored from backup" : "New run");
+                            recoveryStatusInitialized = true;
+                        }
+                    });
                 }
                 if (!keepPlayback) {
                     closePlayback();
@@ -702,13 +717,6 @@ public final class AirportDashboard {
             issue.setText(message);
         } else if (live == (screen != Screen.REPLAY) && (live || Objects.equals(target, replayAt) || replayAt == null)) {
             view = next;
-            if (live && !recoveryStatusInitialized) {
-                recoveryStatus.setText(next.liveAt() != null
-                        ? "Restored from backup"
-                        : "New run");
-
-                recoveryStatusInitialized = true;
-            }
             if (live && view.liveAt() != null && !view.pendingEvents() && playing) {
                 playing = false;
                 queued = Request.REFRESH;
@@ -937,11 +945,16 @@ public final class AirportDashboard {
                         + "   ·   %s   ·   +%d s to bay   ·   %s",
                 count.parked(), count.capacity(), count.reserved(), count.booked(), leavingZone.size() + waiting.size(), zoneLevel(count),
                 trafficDelay(count), String.join(", ", layout.terminalIds().stream().sorted().toList())));
+        var group = lanePicker.getValue();
+        var laneCount = occupancy(group.lanes().stream().flatMap(l -> l.spotIds().stream()).toList());
+        laneSummary.setText(String.format(Locale.ROOT, "Selected lanes: %d / %d parked (%.1f%%) · %d arriving",
+                laneCount.parked(), laneCount.capacity(), laneCount.capacity() == 0 ? 0.0 : 100.0 * laneCount.parked() / laneCount.capacity(), laneCount.reserved()));
         updateExitFeed(zoneExitFeed, leavingZone, waiting, recent);
         if (selectedSpot != null && !layout.spotIds().contains(selectedSpot)) {
             selectedSpot = null;
         }
         renderLaneClosure();
+        laneCanvas.setSpotTooltip(this::spotTooltip);
         laneCanvas.show(lanePicker.getValue().lanes(), view.states(), search.getText(), selectedSpot, view.laneClosures());
         var rows = filteredSpotIds().stream().filter(view.assignments()::containsKey).map(id ->
                 new VehicleRow(id, view.assignments().get(id))).toList();
@@ -1021,6 +1034,40 @@ public final class AirportDashboard {
         }
     }
 
+    private SimulationView.Assignment assignmentAt(String id) {
+        var violation = view.security().activeSpots().get(id);
+        if (violation != null && violation.type() == org.example.model.ParkingViolation.UNAUTHORIZED_PARKING) {
+            var actual = view.assignments().get(violation.assignedSpot());
+            if (actual != null && actual.plate().equals(violation.plate())) return actual;
+            return null;
+        }
+        return view.assignments().get(id);
+    }
+
+    private String spotTooltip(String id) {
+        var bay = airport.spots().get(id);
+        if (bay == null) return id;
+        var text = new StringBuilder(id).append("\n").append(statusText(view.states().getOrDefault(id, bay.status())))
+                .append("\nCategory: ").append(Category.of(bay).label);
+        var a = assignmentAt(id);
+        if (a != null) text.append("\nPlate: ").append(a.plate()).append("\nUser: ").append(a.userId())
+                .append(" · ").append(a.category()).append("\nFlight: ").append(a.flight()).append(" · ").append(a.terminal())
+                .append("\nSubscription: ").append(a.subscription() == null ? "—" : a.subscription());
+        var v = view.security().activeSpots().get(id);
+        if (v != null) text.append("\nViolation: ").append(v.type().label()).append("\nObserved plate: ").append(v.plate())
+                .append("\nAssigned bay: ").append(v.assignedSpot()).append("\n")
+                .append(v.type() == ParkingViolation.UNAUTHORIZED_PARKING ? "Potential fine: " : "Penalty: ")
+                .append(penaltyText(v));
+        if (a != null && a.status() == SpotStatus.OCCUPIED
+                && (v == null || v.type() != ParkingViolation.UNAUTHORIZED_PARKING)) {
+            var waived = view.security().waivedParking().get(id);
+            boolean matched = waived != null && Objects.equals(waived.plate(), a.plate());
+            text.append("\nWrong-parking fine: CNY 0.00");
+            if (matched) text.append(" (Waived)");
+        }
+        return text.toString();
+    }
+
     private void renderSpot() {
         spotDetails.getChildren().clear();
         if (selectedSpot == null) {
@@ -1044,7 +1091,7 @@ public final class AirportDashboard {
                     detailLine("User", booking.userId()),
                     detailLine("Expected at gate", CLOCK.format(Instant.ofEpochSecond(booking.arrivalAt()))));
         }
-        var assignment = view.assignments().get(selectedSpot);
+        var assignment = assignmentAt(selectedSpot);
         if (assignment == null) {
             return;
         }
