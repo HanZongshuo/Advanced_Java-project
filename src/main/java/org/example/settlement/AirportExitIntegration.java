@@ -15,14 +15,14 @@ public final class AirportExitIntegration {
     public static boolean enabled() { return Boolean.parseBoolean(System.getProperty("parking.localSettlement", "true")); }
 
     public static boolean attempt(Connection c, String airport, long run, long at, long session,
-            ExitGate.Reading expected, ExitGate gate) throws SQLException {
+            ExitGate.Reading expected, ExitGate gate, PaymentGateway payments) throws SQLException {
         var observed = gate.capture(expected);
         String plate = observed.plate();
         String gateId = observed.gateId();
         if (AutomaticSettlement.enabled() && expected.plate().equals(plate)) {
-            AutomaticSettlement.atExit(c, airport, run, at, session, plate);
+            AutomaticSettlement.atExit(c, airport, run, at, session, plate, payments);
         }
-        var service = new SettlementService(() -> { throw new SQLException("Use the airport event connection"); }, airport, PaymentGateway.simulated());
+        var service = new SettlementService(() -> { throw new SQLException("Use the airport event connection"); }, airport, payments);
         var result = service.completeAirportExit(c, run, at, session, plate, gateId, () -> {
             gate.open(gateId);
             try {

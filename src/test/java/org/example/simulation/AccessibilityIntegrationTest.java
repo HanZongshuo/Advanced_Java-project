@@ -6,6 +6,14 @@
  */
 package org.example.simulation;
 
+import org.example.simulation.demo.PaymentOutcome;
+
+import org.example.simulation.demo.DemoSettlementService;
+
+import org.example.application.SpotAllocator;
+
+import org.example.model.AllocationRequest;
+
 import static org.example.security.SecurityOperations.*;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -29,7 +37,7 @@ public final class AccessibilityIntegrationTest {
     private static MiaIntegrationFixture.Prepared prepared;
     private static AccessibilityService access;
     private static SecurityService security;
-    private static SettlementService settlement;
+    private static DemoSettlementService settlement;
     private static int scenarios,assertions,sequence;
     private static final String PREFIX=UUID.randomUUID().toString().substring(0,6);
     private record Fixture(long id,long arrival,String user,String plate,String spot) { }
@@ -38,7 +46,7 @@ public final class AccessibilityIntegrationTest {
         if(directory==null||!Path.of(directory).endsWith(Path.of("target","integration-it","data")))throw new IllegalStateException("Use the isolated integration-it server");
         prepared=MiaIntegrationFixture.prepare(System.getenv("SETTLEMENT_TEST_URL"),directory);
         access=new AccessibilityService(prepared.repository()::openConnection,"MIA");security=new SecurityService(prepared.repository()::openConnection,"MIA");
-        settlement=new SettlementService(prepared.repository()::openConnection,"MIA",PaymentGateway.simulated());
+        settlement=new DemoSettlementService(prepared.repository()::openConnection,"MIA",new org.example.simulation.demo.SimulatedPaymentGateway());
         test("demo permits bind user and plate, expire at the boundary and revoke durably",AccessibilityIntegrationTest::permits);
         test("registered vehicles can obtain a permit before their first parking session",AccessibilityIntegrationTest::preregister);
         test("expired and revoked presented permits can produce reviewed unauthorized findings",AccessibilityIntegrationTest::expired);
@@ -143,8 +151,8 @@ public final class AccessibilityIntegrationTest {
         check(penalties(v)==0,"patrol does not impose a fine without center review");check(review(k,check).status().equals("FINE_CONFIRMED"),"fine confirmed");
         leave(v);var quote=settlement.quote(v.id());check(quote.fines().compareTo(DEFAULT_ACCESSIBILITY_FINE)==0&&quote.items().stream().anyMatch(f->f.type().equals("ACCESSIBILITY_UNAUTHORIZED")&&!f.waived()),"fine is in the digital quote");
         advanceToExit(v);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("LEFT_SPOT"),"actual airport holds unpaid vehicle");
-        check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,Settlement.Simulation.DECLINE).status()==Settlement.Status.DECLINED,"decline does not clear balance");
-        check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.MOBILE_PAYMENT,Settlement.Simulation.APPROVE).status()==Settlement.Status.SUCCESS,"parking and fine paid");
+        check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,PaymentOutcome.DECLINE).status()==Settlement.Status.DECLINED,"decline does not clear balance");
+        check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.MOBILE_PAYMENT,PaymentOutcome.APPROVE).status()==Settlement.Status.SUCCESS,"parking and fine paid");
         advanceToExit(v);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("EXITED")&&number("SELECT COUNT(*) FROM parking_simulation.settlement_exit WHERE session_id=?",v.id())==1,"actual EXIT and unique passage committed");
     }
     private static void pending()throws Exception{
@@ -234,21 +242,21 @@ public final class AccessibilityIntegrationTest {
     private static void allocation()throws Exception{
         Fixture v=fixture();var spot=prepared.airport().spots().get(v.spot());long flight=number("SELECT MIN(flight_id) FROM parking_simulation.sim_flight WHERE run_id=?",run());
         String terminal=text("SELECT terminal_id FROM parking_simulation.sim_flight WHERE flight_id=?",flight);
-        var driver=new ArrivalSimulator.Driver(v.user(),"FICTIONAL",UserType.OCCASIONAL,true,v.plate(),VehicleType.CAR,null,0,Long.MAX_VALUE,false);
-        var request=new ArrivalSimulator.Request(driver,new Dimensions(180,450,160),new ArrivalSimulator.FlightChoice(flight,terminal,true,now()+3600,"FIXTURE","TEST","JFK"),false,false,false,true,3600,1,30);
+        var driver=new AllocationRequest.Driver(v.user(),"FICTIONAL",UserType.OCCASIONAL,true,v.plate(),VehicleType.CAR,null,0,Long.MAX_VALUE,false);
+        var request=new AllocationRequest(driver,new Dimensions(180,450,160),new AllocationRequest.FlightChoice(flight,terminal,true,now()+3600,"FIXTURE","TEST","JFK"),false,false,false,true,3600);
         var states=new HashMap<String,SpotStatus>();prepared.airport().spots().keySet().forEach(id->states.put(id,SpotStatus.UNAVAILABLE));states.put(v.spot(),SpotStatus.AVAILABLE);
         var allocator=new SpotAllocator(prepared.airport());
         check(allocator.recommend(request,now(),states,null,Set.of(),authorized(v,now()))==null,"request without credential cannot reserve accessible bay");
         access.grant(key(),run(),CENTER,v.id(),"ALLOCATE",86400,"Fictional credential checked");
         check(allocator.recommend(request,now(),states,null,Set.of(),authorized(v,now()))!=null,"valid registry credential allows matching bay");
-        var ordinary=new ArrivalSimulator.Request(driver,request.size(),request.flight(),false,false,false,false,3600,1,30);
+        var ordinary=new AllocationRequest(driver,request.size(),request.flight(),false,false,false,false,3600);
         check(allocator.recommend(ordinary,now(),states,null,Set.of(),false)==null,"ordinary fallback cannot consume a reserved accessible bay");
         access.revoke(key(),run(),CENTER,"ALLOCATE",0,"Credential revoked");check(!authorized(v,now()),"revocation affects later allocation checks");
     }
     private static void staff()throws Exception{
         Fixture v=fixture(UserType.AIRPORT_EMPLOYEE);Case k=dispatch(v);Check check=inspect(k,"");review(k,check);leave(v);advanceToExit(v);
         var quote=settlement.quote(v.id());check(quote.route()==org.example.billing.FeeQuote.SettlementRoute.MONTHLY_ACCOUNT&&quote.digitalDue().compareTo(DEFAULT_ACCESSIBILITY_FINE)==0,"staff fine is digital and separate from monthly parking");
-        settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,Settlement.Simulation.APPROVE);advanceToExit(v);
+        settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,PaymentOutcome.APPROVE);advanceToExit(v);
         check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("EXITED"),"staff exits after fine payment and monthly accrual");
     }
     private static String sourceHash()throws Exception{

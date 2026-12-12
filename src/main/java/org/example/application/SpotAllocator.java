@@ -4,7 +4,9 @@
  * Yuxuan Ma 2026248004
  * Qing Wang 2026248075
  */
-package org.example.simulation;
+package org.example.application;
+
+import org.example.model.AllocationRequest;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,14 +21,14 @@ import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 
-final class SpotAllocator {
+public final class SpotAllocator {
     private static final long LONG_STAY_SECONDS = 3 * 86_400L;
 
     private final AirportConfiguration airport;
     private final Map<String, String> lanesBySpot = new HashMap<>();
     private final Map<String, List<ParkingLane>> lanesByZone = new HashMap<>();
 
-    SpotAllocator(AirportConfiguration airport) {
+    public SpotAllocator(AirportConfiguration airport) {
         this.airport = airport;
         for (ParkingLane lane : airport.lanes().values()) {
             lane.spotIds().forEach(spot -> lanesBySpot.put(spot, lane.laneId()));
@@ -34,12 +36,12 @@ final class SpotAllocator {
         }
     }
 
-    Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
+    public Recommendation recommend(AllocationRequest request, long time, Map<String, SpotStatus> states,
             String bookedSpot, Set<String> closedLanes) {
         return recommend(request,time,states,bookedSpot,closedLanes,true);
     }
 
-    Recommendation recommend(ArrivalSimulator.Request request, long time, Map<String, SpotStatus> states,
+    public Recommendation recommend(AllocationRequest request, long time, Map<String, SpotStatus> states,
             String bookedSpot, Set<String> closedLanes,boolean accessibleAuthorized) {
         if (isClosed(bookedSpot, closedLanes)) bookedSpot = null;
         Recommendation best = null;
@@ -125,12 +127,12 @@ final class SpotAllocator {
         return best;
     }
 
-    boolean isClosed(String spot, Set<String> closedLanes) {
+    public boolean isClosed(String spot, Set<String> closedLanes) {
         String lane = lanesBySpot.get(spot);
         return lane != null && closedLanes.contains(lane);
     }
 
-    private static boolean eligible(ArrivalSimulator.Request request, ParkingSpot spot) {
+    private static boolean eligible(AllocationRequest request, ParkingSpot spot) {
         if (request.expectedSeconds() > LONG_STAY_SECONDS
                 && spot.spotType() != ParkingSpot.SpotType.LONG_TERM) {
             return false;
@@ -157,7 +159,7 @@ final class SpotAllocator {
         };
     }
 
-    private static double spacePreference(ArrivalSimulator.Request request, ParkingSpot spot) {
+    private static double spacePreference(AllocationRequest request, ParkingSpot spot) {
         double fit = switch (spot.spotType()) {
             case AIRPORT_EMPLOYEE_RESERVED, AIRLINE_STAFF_RESERVED, COMMERCIAL -> 1;
             case LONG_TERM -> request.expectedSeconds() > LONG_STAY_SECONDS ? 1 : 0.2;
@@ -172,6 +174,6 @@ final class SpotAllocator {
         return Math.max(0, fit);
     }
 
-    record Recommendation(String spotId, double score, int trafficDelay) {
+    public record Recommendation(String spotId, double score, int trafficDelay) {
     }
 }

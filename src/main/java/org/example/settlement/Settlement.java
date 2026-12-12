@@ -15,7 +15,6 @@ public final class Settlement {
     private Settlement() { }
     public static final BigDecimal ZERO = new BigDecimal("0.00");
     public enum Method { BANK_CARD, MOBILE_PAYMENT, SUBSCRIPTION_CARD, AUTOMATIC_DEBIT }
-    public enum Simulation { APPROVE, DECLINE, ERROR }
     public enum Status { SUCCESS, DECLINED, ERROR, NOTHING_DUE, ALLOW, DENY, PASSED }
     public record Fine(long id, String type, BigDecimal recorded, BigDecimal payable, boolean waived) { }
     public record Quote(long sessionId, String plate, String userId, String category, String sourceState,

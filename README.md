@@ -2,6 +2,8 @@
 
 Airport parking management and event-driven simulation project using Java 21, JavaFX and MySQL. The default airport, Meridian International Airport (MIA), contains four terminals and 10,000 parking spaces.
 
+See [Parking decoupling](DECOUPLING.md) for the application/simulator boundaries, replaceable runtime configuration and regression test commands.
+
 ### 1. Setup
 
 Requirements: JDK 21, Maven 3.x (or IntelliJ IDEA's bundled Maven), MySQL 8.4 and a graphical desktop environment.

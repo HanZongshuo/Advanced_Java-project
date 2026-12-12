@@ -6,6 +6,10 @@
  */
 package org.example.settlement;
 
+import org.example.simulation.demo.PaymentOutcome;
+
+import org.example.simulation.demo.DemoSettlementService;
+
 import static org.example.settlement.Settlement.*;
 import static org.example.settlement.SettlementQueries.*;
 import java.math.BigDecimal;
@@ -19,7 +23,7 @@ import org.example.integration.SettlementTestData;
 public final class SettlementRecordsTest {
     private static final String URL = System.getenv("SETTLEMENT_TEST_URL"), DIRECTORY = System.getenv("SETTLEMENT_TEST_DATADIR");
     private static final String PREFIX = UUID.randomUUID().toString().substring(0, 8);
-    private static SettlementService service;
+    private static DemoSettlementService service;
     private static SettlementQueries queries;
     private static long run;
     private static int sequence, scenarios, checks;
@@ -31,7 +35,7 @@ public final class SettlementRecordsTest {
         if (URL == null || DIRECTORY == null || !java.nio.file.Path.of(DIRECTORY).endsWith(java.nio.file.Path.of("target", "settlement-it", "data")))
             throw new IllegalStateException("An isolated settlement-it server is required");
         try (var c = DriverManager.getConnection(URL, "root", "")) { SettlementTestData.initialize(c, DIRECTORY); }
-        service = new SettlementService(SettlementRecordsTest::connect, SettlementTestData.AIRPORT, PaymentGateway.simulated());
+        service = new DemoSettlementService(SettlementRecordsTest::connect, SettlementTestData.AIRPORT, new org.example.simulation.demo.SimulatedPaymentGateway());
         queries = new SettlementQueries(SettlementRecordsTest::connect, SettlementTestData.AIRPORT);
         test("persisted receipts, failures, collected totals and passage context", SettlementRecordsTest::history);
         test("literal search, exact invoice IDs, UTC dates and validated filters", SettlementRecordsTest::filters);
@@ -60,7 +64,7 @@ public final class SettlementRecordsTest {
         try (var c = connect()) { return new Fixture(SettlementTestData.session(c, user, plate, type, 7200, true, type == UserType.SUBSCRIBER), user, plate); }
     }
     private static Fixture ordinary() throws Exception { return fixture(UserType.OCCASIONAL); }
-    private static Result pay(Fixture f, Simulation response) throws Exception { return service.payDigital(key(), f.id(), service.quote(f.id()).digitalDue(), Method.MOBILE_PAYMENT, response); }
+    private static Result pay(Fixture f, PaymentOutcome response) throws Exception { return service.payDigital(key(), f.id(), service.quote(f.id()).digitalDue(), Method.MOBILE_PAYMENT, response); }
     private static Result permit(Fixture f) throws Exception { return service.requestExit(key(), f.id(), f.plate(), "EXIT-Q"); }
     private static HistoryFilter hf(String search, String kind, String status, LocalDate from, LocalDate through, int page, int size) {
         return new HistoryFilter(search, kind, status, from, through, run, page, size);
@@ -75,8 +79,8 @@ public final class SettlementRecordsTest {
         try (var c = connect(); var q = c.prepareStatement(sql)) { for (int i = 0; i < args.length; i++) q.setObject(i + 1, args[i]); q.executeUpdate(); }
     }
     private static void history() throws Exception {
-        Fixture f = ordinary(); permit(f); pay(f, Simulation.DECLINE); pay(f, Simulation.ERROR);
-        Result paid = pay(f, Simulation.APPROVE); pay(f, Simulation.APPROVE);
+        Fixture f = ordinary(); permit(f); pay(f, PaymentOutcome.DECLINE); pay(f, PaymentOutcome.ERROR);
+        Result paid = pay(f, PaymentOutcome.APPROVE); pay(f, PaymentOutcome.APPROVE);
         Result permit = permit(f); Result passed = service.confirmPassage(key(), permit.reference(), f.plate(), "EXIT-Q");
         HistoryPage p = history("#" + f.id());
         check(p.total() == 7 && p.failures() == 3, "all decisions persisted");
@@ -90,7 +94,7 @@ public final class SettlementRecordsTest {
     }
     private static void filters() throws Exception {
         Fixture literal = fixture(UserType.OCCASIONAL, "W-" + PREFIX, "LIT_%!" + PREFIX);
-        Fixture normal = ordinary(); pay(literal, Simulation.DECLINE); pay(literal, Simulation.APPROVE); pay(normal, Simulation.APPROVE);
+        Fixture normal = ordinary(); pay(literal, PaymentOutcome.DECLINE); pay(literal, PaymentOutcome.APPROVE); pay(normal, PaymentOutcome.APPROVE);
         check(history("_%!").total() == 2, "LIKE special characters escaped literally");
         check(history(literal.plate().toLowerCase(Locale.ROOT)).total() == 2, "case-insensitive plate search");
         check(history("#" + normal.id()).total() == 1, "exact invoice search");
@@ -108,7 +112,7 @@ public final class SettlementRecordsTest {
         check(invalid, "invalid pagination rejected");
     }
     private static void pagination() throws Exception {
-        Fixture f = ordinary(); for (int i = 0; i < 31; i++) pay(f, Simulation.DECLINE);
+        Fixture f = ordinary(); for (int i = 0; i < 31; i++) pay(f, PaymentOutcome.DECLINE);
         HistoryPage first = queries.history(hf("", "", "", null, null, 0, 25));
         HistoryPage second = queries.history(hf("", "", "", null, null, 1, 25));
         check(first.total() == 31 && first.rows().size() == 25 && second.rows().size() == 6, "database pagination and total");
@@ -125,14 +129,14 @@ public final class SettlementRecordsTest {
         check(open.total() == 2 && open.totals().getFirst().open().equals(amount("20.00")), "two open receivables");
         check(open.totals().getFirst().paid().signum() == 0, "accrual is not collection");
         try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
-        Result failure = service.debitMonth(key(), f.user(), "2026-12", "CNY", Simulation.DECLINE);
+        Result failure = service.debitMonth(key(), f.user(), "2026-12", "CNY", PaymentOutcome.DECLINE);
         Receipt failed = queries.receipt(failure.operationId()).orElseThrow();
         check(failed.items().size() == 2 && failed.operation().month().equals("2026-12"), "failed batch snapshot retained");
         check(failed.items().stream().map(BatchItem::amount).reduce(ZERO, BigDecimal::add).equals(amount("20.00")), "snapshot total matches attempt");
         check(ledger(f.user(), "2026-12", "OPEN").total() == 2, "failure leaves entries open");
         check(collected(history(f.user())).signum() == 0, "declined monthly amount not collected");
-        String key = key(); Result success = service.debitMonth(key, f.user(), "2026-12", "CNY", Simulation.APPROVE);
-        service.debitMonth(key, f.user(), "2026-12", "CNY", Simulation.APPROVE);
+        String key = key(); Result success = service.debitMonth(key, f.user(), "2026-12", "CNY", PaymentOutcome.APPROVE);
+        service.debitMonth(key, f.user(), "2026-12", "CNY", PaymentOutcome.APPROVE);
         check(queries.receipt(key).orElseThrow().items().size() == 2, "successful batch item snapshot");
         LedgerPage paid = ledger(f.user(), "2026-12", "PAID");
         check(paid.total() == 2 && paid.totals().getFirst().paid().equals(amount("20.00")), "both receivables collected");
@@ -148,18 +152,18 @@ public final class SettlementRecordsTest {
     private static void ledgerStates() throws Exception {
         Fixture first = fixture(UserType.AIRPORT_EMPLOYEE); permit(first);
         try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
-        service.debitMonth(key(), first.user(), "2026-12", "CNY", Simulation.APPROVE);
+        service.debitMonth(key(), first.user(), "2026-12", "CNY", PaymentOutcome.APPROVE);
         Fixture second = fixture(UserType.AIRLINE_STAFF); permit(second);
         LedgerTotal t = ledger("", "", "").totals().getFirst();
         check(t.accrued().equals(amount("20.00")) && t.paid().equals(amount("10.00")) && t.open().equals(amount("10.00")), "separate accrued, collected, outstanding");
-        Fixture unrelated = ordinary(); Result digital = pay(unrelated, Simulation.APPROVE);
+        Fixture unrelated = ordinary(); Result digital = pay(unrelated, PaymentOutcome.APPROVE);
         sql("UPDATE parking_simulation.settlement_monthly_entry SET paid_operation=? WHERE session_id=?", digital.operationId(), second.id());
         LedgerPage review = ledger("", "", "REVIEW");
         check(review.total() == 1 && review.rows().getFirst().session() == second.id(), "invalid paid link flagged");
         check(review.totals().getFirst().paid().signum() == 0 && review.totals().getFirst().review().equals(amount("10.00")), "inconsistent link not counted as paid");
     }
     private static void scope() throws Exception {
-        Fixture f = ordinary(); Result payment = pay(f, Simulation.APPROVE);
+        Fixture f = ordinary(); Result payment = pay(f, PaymentOutcome.APPROVE);
         var foreign = new SettlementQueries(SettlementRecordsTest::connect, "FOREIGN");
         check(foreign.history(new HistoryFilter("", "", "", null, null, null, 0, 25)).total() == 0, "airport-scoped history");
         check(foreign.receipt(payment.operationId()).isEmpty() && foreign.runs().isEmpty(), "airport-scoped receipt and runs");
@@ -169,7 +173,7 @@ public final class SettlementRecordsTest {
         check(otherDb.receipt(payment.operationId()).isEmpty(), "database-scoped receipt");
         long previous = run;
         try (var c = connect()) { run = SettlementTestData.newRun(c); }
-        Result denied = service.payDigital(key(), f.id(), amount("20.00"), Method.BANK_CARD, Simulation.APPROVE);
+        Result denied = service.payDigital(key(), f.id(), amount("20.00"), Method.BANK_CARD, PaymentOutcome.APPROVE);
         Operation receipt = queries.receipt(denied.operationId()).orElseThrow().operation();
         check(receipt.status().equals("DENY") && receipt.session() == null && receipt.plate() == null && receipt.user() == null, "old-run denial does not leak foreign identity");
         check(history("#" + f.id()).total() == 0, "foreign session not searchable in new run");
@@ -178,7 +182,7 @@ public final class SettlementRecordsTest {
     private static void oldRuns() throws Exception {
         Fixture staff = fixture(UserType.AIRPORT_EMPLOYEE); permit(staff); long old = run;
         try (var c = connect()) { run = SettlementTestData.newRun(c); }
-        Fixture f = ordinary(); pay(f, Simulation.APPROVE);
+        Fixture f = ordinary(); pay(f, PaymentOutcome.APPROVE);
         check(history("").total() == 1, "current run filter");
         check(queries.history(new HistoryFilter(staff.user(), "", "", null, null, old, 0, 25)).total() == 1, "historical run history");
         check(ledger(staff.user(), "", "").total() == 0, "current monthly ledger excludes prior run");
@@ -186,11 +190,11 @@ public final class SettlementRecordsTest {
         check(queries.runs().getFirst().id() == run && queries.runs().stream().anyMatch(r -> r.id() == old), "run selector includes historical runs");
     }
     private static void migration() throws Exception {
-        Fixture f = ordinary(); Result denied = permit(f); Result paid = pay(f, Simulation.APPROVE);
+        Fixture f = ordinary(); Result denied = permit(f); Result paid = pay(f, PaymentOutcome.APPROVE);
         Result permit = permit(f); Result passed = service.confirmPassage(key(), permit.reference(), f.plate(), "EXIT-Q");
         Fixture staff = fixture(UserType.AIRPORT_EMPLOYEE); permit(staff);
         try (var c = connect()) { SettlementTestData.advance(c, DIRECTORY, 60); }
-        Result month = service.debitMonth(key(), staff.user(), "2026-12", "CNY", Simulation.APPROVE);
+        Result month = service.debitMonth(key(), staff.user(), "2026-12", "CNY", PaymentOutcome.APPROVE);
         long count = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation");
         sql("DELETE FROM parking_simulation.settlement_operation_context WHERE run_id=?", run);
         sql("DELETE FROM parking_simulation.settlement_monthly_attempt_item WHERE operation_id=?", month.operationId());
@@ -210,7 +214,7 @@ public final class SettlementRecordsTest {
         check(scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation") == count, "legacy results preserved, migration idempotent");
     }
     private static void readOnly() throws Exception {
-        Fixture f = ordinary(); Result result = pay(f, Simulation.APPROVE);
+        Fixture f = ordinary(); Result result = pay(f, PaymentOutcome.APPROVE);
         long operations = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation");
         long contexts = scalar("SELECT COUNT(*) FROM parking_simulation.settlement_operation_context");
         long source = scalar("SELECT SUM(CRC32(CONCAT(session_id,run_id,plate,state))) FROM parking_simulation.sim_session");

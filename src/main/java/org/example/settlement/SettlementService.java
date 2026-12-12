@@ -24,7 +24,7 @@ import org.example.billing.BillingRepository;
 import org.example.billing.FeeQuote.SettlementRoute;
 import org.example.billing.Invoice;
 
-public final class SettlementService {
+public class SettlementService {
     @FunctionalInterface public interface Connections { Connection open() throws SQLException; }
     private final Connections connections;
     private final String airport;
@@ -40,6 +40,10 @@ public final class SettlementService {
         this.gateway = Objects.requireNonNull(gateway);
         if (permitSeconds < 1 || permitSeconds > 3600) throw new IllegalArgumentException("Permit duration must be 1–3600 seconds");
         this.permitSeconds = permitSeconds;
+    }
+
+    protected final SettlementService usingGateway(PaymentGateway replacement) {
+        return new SettlementService(connections,airport,replacement,permitSeconds);
     }
 
     public List<Row> list() throws SQLException {
@@ -75,26 +79,26 @@ public final class SettlementService {
         }
     }
 
-    public Result payDigital(String key, long session, BigDecimal expected, Method method, Simulation response) throws SQLException {
+    public Result payDigital(String key, long session, BigDecimal expected, Method method) throws SQLException {
         BigDecimal amount = money(expected);
         if (method == null || method == Method.AUTOMATIC_DEBIT) throw new IllegalArgumentException("Choose a digital payment method");
-        Objects.requireNonNull(response);
-        return execute(key, "DIGITAL", session, "", session + "|" + amount + "|" + method + "|" + response,
+
+        return execute(key, "DIGITAL", session, "", session + "|" + amount + "|" + method,
                 new SettlementAudit.Request(method.name(), null, null, null, null), (c, clock) -> {
             var quote = assess(c, account(c, session, clock, true), clock.at());
             requireActionable(quote);
-            return charge(key, amount, quote.digitalDue(), quote.currency(), method, response);
+            return charge(key, amount, quote.digitalDue(), quote.currency(), method);
         });
     }
 
-    public Result debitSubscription(String key, long session, BigDecimal expected, Simulation response) throws SQLException {
-        BigDecimal amount = money(expected); Objects.requireNonNull(response);
-        return execute(key, "AUTOMATIC", session, "", session + "|" + amount + "|" + response,
+    public Result debitSubscription(String key, long session, BigDecimal expected) throws SQLException {
+        BigDecimal amount = money(expected);
+        return execute(key, "AUTOMATIC", session, "", session + "|" + amount,
                 new SettlementAudit.Request(Method.AUTOMATIC_DEBIT.name(), null, null, null, null), (c, clock) -> {
             var quote = assess(c, account(c, session, clock, true), clock.at());
             requireActionable(quote);
             if (quote.route() != SettlementRoute.AUTOMATIC_DEBIT) throw new Denied("This invoice does not use automatic debit");
-            return charge(key, amount, quote.automaticDue(), quote.currency(), Method.AUTOMATIC_DEBIT, response);
+            return charge(key, amount, quote.automaticDue(), quote.currency(), Method.AUTOMATIC_DEBIT);
         });
     }
 
@@ -181,14 +185,14 @@ public final class SettlementService {
     }
 
     /** Processes only the selected airport/run, customer, currency and completed UTC month. */
-    public Result debitMonth(String key, String user, String month, String currency, Simulation response) throws SQLException {
+    public Result debitMonth(String key, String user, String month, String currency) throws SQLException {
         String userId = text(user, 32), iso = text(currency, 3);
         if (!iso.matches("[A-Z]{3}")) throw new IllegalArgumentException("Use an ISO currency code");
-        YearMonth period = YearMonth.parse(month); Objects.requireNonNull(response);
+        YearMonth period = YearMonth.parse(month);
         if (!period.toString().equals(month)) throw new IllegalArgumentException("Use YYYY-MM");
-        return execute(key, "MONTHLY", null, userId, userId + "|" + month + "|" + iso + "|" + response,
+        return execute(key, "MONTHLY", null, userId, userId + "|" + month + "|" + iso,
                 new SettlementAudit.Request(Method.AUTOMATIC_DEBIT.name(), month, null, null, null),
-                (c, clock) -> collectMonth(c, clock, key, userId, month, iso, response));
+                (c, clock) -> collectMonth(c, clock, key, userId, month, iso));
     }
 
     Quote automaticQuote(Connection c, long run, long at, long session) throws SQLException {
@@ -197,22 +201,22 @@ public final class SettlementService {
         catch (Denied denied) { throw new SQLException(denied.getMessage()); }
     }
 
-    Result automaticSubscription(Connection c, long run, long at, String key, long session, Simulation response) throws SQLException {
+    Result automaticSubscription(Connection c, long run, long at, String key, long session) throws SQLException {
         Clock event = automaticClock(c, run, at);
-        return perform(c, key, "AUTOMATIC", session, "", "AUTO|" + session + "|" + response,
+        return perform(c, key, "AUTOMATIC", session, "", "AUTO|" + session,
                 new SettlementAudit.Request(Method.AUTOMATIC_DEBIT.name(), null, null, null, null), event, (connection, clock) -> {
                     Quote quote = assess(connection, account(connection, session, clock, true), clock.at());
                     requireActionable(quote);
                     if (quote.route() != SettlementRoute.AUTOMATIC_DEBIT) throw new Denied("This invoice does not use subscription debit");
-                    return charge(key, quote.automaticDue(), quote.automaticDue(), quote.currency(), Method.AUTOMATIC_DEBIT, response);
+                    return charge(key, quote.automaticDue(), quote.automaticDue(), quote.currency(), Method.AUTOMATIC_DEBIT);
                 });
     }
 
-    Result automaticMonth(Connection c, long run, long at, String key, String user, String month, String currency, Simulation response) throws SQLException {
+    Result automaticMonth(Connection c, long run, long at, String key, String user, String month, String currency) throws SQLException {
         Clock event = automaticClock(c, run, at);
-        return perform(c, key, "MONTHLY", null, user, "AUTO|" + user + "|" + month + "|" + currency + "|" + response,
+        return perform(c, key, "MONTHLY", null, user, "AUTO|" + user + "|" + month + "|" + currency,
                 new SettlementAudit.Request(Method.AUTOMATIC_DEBIT.name(), month, null, null, null), event,
-                (connection, clock) -> collectMonth(connection, clock, key, user, month, currency, response));
+                (connection, clock) -> collectMonth(connection, clock, key, user, month, currency));
     }
 
     private Clock automaticClock(Connection c, long run, long at) throws SQLException {
@@ -222,7 +226,7 @@ public final class SettlementService {
         return new Clock(run, at);
     }
 
-    private Result collectMonth(Connection c, Clock clock, String key, String userId, String month, String iso, Simulation response) throws SQLException, Denied {
+    private Result collectMonth(Connection c, Clock clock, String key, String userId, String month, String iso) throws SQLException, Denied {
             if (!YearMonth.parse(month).isBefore(month(clock.at()))) throw new Denied("This month has not ended in virtual UTC time");
             monthlyLock(c, userId, month, iso);
             var sessions = new ArrayList<Long>(); BigDecimal total = ZERO;
@@ -246,7 +250,7 @@ public final class SettlementService {
                     }
                 }
             }
-            Result result = charge(key, total, total, iso, Method.AUTOMATIC_DEBIT, response);
+            Result result = charge(key, total, total, iso, Method.AUTOMATIC_DEBIT);
             if (result.status() == Status.SUCCESS) {
                 try (var q = c.prepareStatement("UPDATE parking_simulation.settlement_monthly_entry SET paid_operation=? WHERE session_id=? AND paid_operation IS NULL")) {
                     for (long session : sessions) { q.setString(1, key); q.setLong(2, session); if (q.executeUpdate() != 1) throw new SQLException("Monthly entry changed"); }
@@ -256,10 +260,10 @@ public final class SettlementService {
             return result;
     }
 
-    private Result charge(String key, BigDecimal expected, BigDecimal due, String currency, Method method, Simulation response) throws Denied {
+    private Result charge(String key, BigDecimal expected, BigDecimal due, String currency, Method method) throws Denied {
         if (due.signum() == 0) return new Result(key, Status.NOTHING_DUE, ZERO, currency, "No outstanding amount; no new charge", null, null);
         if (expected.compareTo(due) != 0) throw new Denied("Balance changed; refresh before paying");
-        var answer = gateway.charge(new PaymentGateway.Request(key, due, currency, method, response));
+        var answer = gateway.charge(new PaymentGateway.Request(key, due, currency, method));
         if (answer == null || (answer.status() != Status.SUCCESS && answer.status() != Status.DECLINED && answer.status() != Status.ERROR)
                 || (answer.status() == Status.SUCCESS && (answer.reference() == null || answer.reference().isBlank())))
             throw new IllegalStateException("Invalid payment gateway response");
@@ -431,7 +435,10 @@ public final class SettlementService {
             q.setString(1, key);
             try (var rows = q.executeQuery()) {
                 if (rows.next()) {
-                    if (!rows.getString("payload_hash").equals(fingerprint)) throw new SQLException("Operation ID was already used for different request data");
+                    if (!rows.getString("payload_hash").equals(fingerprint)
+                            && !(java.util.Set.of("DIGITAL","AUTOMATIC","MONTHLY").contains(kind)
+                                && org.example.persistence.LegacyDemoFingerprints.payment(c.getCatalog()+"|"+airport+"|"+kind+"|"+payload+"|",rows.getString("payload_hash"))))
+                        throw new SQLException("Operation ID was already used for different request data");
                     var result = new Result(key, Status.valueOf(rows.getString("status")), rows.getBigDecimal("amount"), rows.getString("currency"),
                             rows.getString("message"), rows.getString("provider_reference"), rows.getObject("expires_at", Long.class));
                     return result;

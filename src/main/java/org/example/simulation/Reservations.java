@@ -96,20 +96,5 @@ final class Reservations {
         return holds;
     }
 
-    static void close(Connection connection, long runId, long id, long at, boolean assigned) throws SQLException {
-        try (var update = connection.prepareStatement("""
-                UPDATE parking_simulation.sim_reservation
-                SET state = ?, closed_at = ? WHERE run_id = ? AND reservation_id = ? AND state = 'HELD'
-                """)) {
-            update.setString(1, assigned ? "REDEEMED" : "REJECTED");
-            update.setLong(2, at);
-            update.setLong(3, runId);
-            update.setLong(4, id);
-            if (update.executeUpdate() != 1) {
-                throw new SQLException("Parking reservation has already been closed");
-            }
-        }
-    }
-
     record Hold(long id, String plate, String spotId) { }
 }

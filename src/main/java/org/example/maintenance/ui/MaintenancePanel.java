@@ -6,6 +6,8 @@
  */
 package org.example.maintenance.ui;
 
+import org.example.simulation.demo.DeviceOutcome;
+
 import static org.example.maintenance.Maintenance.*;
 import static org.example.maintenance.DeviceGateway.*;
 import java.time.*;
@@ -18,20 +20,20 @@ import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
-import org.example.maintenance.MaintenanceService;
+import org.example.simulation.demo.DemoMaintenanceService;
 
 import org.example.ui.OperationsView;
 
 public final class MaintenancePanel extends BorderPane implements AutoCloseable {
     private static final int SIZE = 50;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
-    private final MaintenanceService service;
+    private final DemoMaintenanceService service;
     private final Runnable changed;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> Thread.ofPlatform().daemon().name("bay-maintenance").unstarted(r));
     private final TextField search = new TextField(), reason = new TextField("Local maintenance demonstration"), delay = new TextField("0");
     private final ChoiceBox<String> zone = new ChoiceBox<>(), access = new ChoiceBox<>();
     private final ChoiceBox<Component> component = new ChoiceBox<>();
-    private final ChoiceBox<Simulation> outcome = new ChoiceBox<>();
+    private final ChoiceBox<DeviceOutcome> outcome = new ChoiceBox<>();
     private final ComboBox<FaultChoice> upcoming = new ComboBox<>();
     private final TableView<Bay> table = new TableView<>();
     private final Label matching = new Label("—"), restricted = new Label("—"), faulty = new Label("—");
@@ -46,7 +48,7 @@ public final class MaintenancePanel extends BorderPane implements AutoCloseable 
     private long total, detailTicket, observedClock = Long.MIN_VALUE;
     private boolean busy, closed;
 
-    public MaintenancePanel(MaintenanceService service, List<String> zones, Runnable changed) {
+    public MaintenancePanel(DemoMaintenanceService service, List<String> zones, Runnable changed) {
         this.service = service; this.changed = changed; getStyleClass().addAll("ops-page", "maintenance-panel");
         getStylesheets().add(MaintenancePanel.class.getResource("/maintenance-dashboard.css").toExternalForm());
         var title = label("Maintenance", "gate-page-title");
@@ -71,7 +73,7 @@ public final class MaintenancePanel extends BorderPane implements AutoCloseable 
         table.setPlaceholder(new Label("No matching bays."));
         table.getSelectionModel().selectedItemProperty().addListener((obs, old, b) -> inspect(b));
         component.getItems().setAll(Component.values()); component.getSelectionModel().selectFirst(); component.setId("maintenance-component");
-        outcome.getItems().setAll(Simulation.values()); outcome.getSelectionModel().selectFirst(); outcome.setId("maintenance-self-test-result");
+        outcome.getItems().setAll(DeviceOutcome.values()); outcome.getSelectionModel().selectFirst(); outcome.setId("maintenance-self-test-result"); outcome.setDisable(!service.simulationAvailable());
         reason.setId("maintenance-reason"); reason.setPromptText("Reason (up to 160 characters)");
         delay.setId("maintenance-fault-delay"); delay.setPrefWidth(100);
         inject.setId("inject-device-fault"); close.setId("close-maintenance-bay"); test.setId("test-bay-device"); repair.setId("repair-bay-device"); reopen.setId("reopen-maintenance-bay");
@@ -176,7 +178,7 @@ public final class MaintenancePanel extends BorderPane implements AutoCloseable 
     }
     private void selfTest(boolean repair) {
         Bay b = selected(); if (b == null) return;
-        Component device = component.getValue(); Simulation result = outcome.getValue();
+        Component device = component.getValue(); DeviceOutcome result = outcome.getValue();
         act(() -> service.test(key(), b.spot(), b.revision(), device, result, repair));
     }
     private void act(Callable<Result> command) {

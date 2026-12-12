@@ -10,8 +10,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
-import org.example.simulation.ArrivalSimulator.FlightChoice;
-import org.example.simulation.ArrivalSimulator.Request;
+import org.example.model.AllocationRequest.FlightChoice;
+import org.example.model.AllocationRequest;
+import org.example.simulation.ArrivalSimulator.Generated;
 
 final class ArrivalPlan {
     private static final long LOOKAHEAD = 1_800;
@@ -71,7 +72,8 @@ final class ArrivalPlan {
         }
     }
 
-    private static void insert(Connection connection, long runId, long number, long at, Request request) throws SQLException {
+    private static void insert(Connection connection, long runId, long number, long at, Generated generated) throws SQLException {
+        var request = generated.request();
         try (var insert = connection.prepareStatement("""
                 INSERT INTO parking_simulation.sim_arrival_plan
                 (run_id, arrival_number, planned_at, plate, flight_id, expected_seconds, electric, charging_required, accessible_required,
@@ -87,8 +89,8 @@ final class ArrivalPlan {
             insert.setBoolean(7, request.electric());
             insert.setBoolean(8, request.charging());
             insert.setBoolean(9, request.accessible());
-            insert.setLong(10, request.nextArrivalDelay());
-            insert.setLong(11, request.parkDelay());
+            insert.setLong(10, generated.nextArrivalDelay());
+            insert.setLong(11, generated.parkDelay());
             insert.executeUpdate();
         }
     }
@@ -145,5 +147,8 @@ final class ArrivalPlan {
     }
 
     record Slot(long number, long at, String plate) { }
-    record Planned(long at, Request request) { }
+    record Planned(long at, Generated generated) {
+        AllocationRequest request() { return generated.request(); }
+        long nextArrivalDelay() { return generated.nextArrivalDelay(); }
+    }
 }

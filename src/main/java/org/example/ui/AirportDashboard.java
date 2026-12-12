@@ -104,7 +104,7 @@ public final class AirportDashboard {
             org.example.settlement.AirportExitIntegration.enabled() ? this::openSettlement : null);
     private Stage paymentStage;
     private final org.example.statistics.ui.StatisticsPanel statisticsPanel;
-    private final org.example.maintenance.MaintenanceService maintenanceService;
+    private final org.example.simulation.demo.DemoMaintenanceService maintenanceService;
     private final org.example.maintenance.ui.MaintenancePanel maintenancePanel;
     private List<org.example.maintenance.Maintenance.Bay> maintenanceAlerts = List.of();
     private final org.example.security.SecurityService securityService;
@@ -176,7 +176,7 @@ public final class AirportDashboard {
     private boolean busy;
     private boolean closed;
     private Request queued;
-    private final org.example.time.SimulationClock simulationClock = new org.example.time.SimulationClock();
+    private final org.example.time.TimeController simulationClock;
 
     // Used only by the database worker.
     private SimulationRunner.Playback playback;
@@ -184,10 +184,11 @@ public final class AirportDashboard {
     AirportDashboard(AirportConfiguration airport, MysqlAirportRepository repository) {
         this.airport = airport;
         this.repository = repository;
+        simulationClock = repository.runtime().newClock();
         statisticsPanel = new org.example.statistics.ui.StatisticsPanel(
                 new org.example.statistics.StatisticsService(repository::openConnection, airport.airportId()));
-        maintenanceService = new org.example.maintenance.MaintenanceService(repository::openConnection, airport.airportId(),
-                org.example.maintenance.DeviceGateway.simulated());
+        maintenanceService = new org.example.simulation.demo.DemoMaintenanceService(repository::openConnection, airport.airportId(),
+                repository.runtime().maintenance());
         maintenancePanel = new org.example.maintenance.ui.MaintenancePanel(maintenanceService, List.copyOf(airport.zones().keySet()), () -> request(Request.REFRESH));
         securityService = new org.example.security.SecurityService(repository::openConnection, airport.airportId());
         securityPanel = new org.example.security.ui.SecurityPanel(securityService,
@@ -617,7 +618,7 @@ public final class AirportDashboard {
     }
 
     private long elapsedVirtualSeconds() {
-        return simulationClock.advance(1, speeds.getValue().multiplier());
+        return simulationClock.elapsedSeconds(speeds.getValue().multiplier());
     }
 
     private void seekBy(long seconds) {
@@ -1317,7 +1318,7 @@ public final class AirportDashboard {
         playing = false; play.setText("Play");
         if (paymentStage != null) paymentStage.close();
         paymentStage = org.example.settlement.ui.SettlementApp.openPayment(root.getScene().getWindow(),
-                repository::openConnection, airport.airportId(), session,
+                repository::openConnection, airport.airportId(), repository.runtime().payments(), session,
                 () -> request(Request.REFRESH));
         paymentStage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> request(Request.REFRESH));
     }

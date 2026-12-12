@@ -15,14 +15,14 @@ import java.time.*;
 import java.util.*;
 import org.example.billing.FeeQuote.SettlementRoute;
 
-public final class AutomaticSettlement {
+public class AutomaticSettlement {
     public record Job(long id, long run, String kind, Long session, String user, String month, String currency,
                       String state, long dueAt, int attempts, int failures, long retrySeconds, int maximumFailures,
                       String operation, String result, String message, long updatedAt) { }
     public record Snapshot(long run, long at, AutomaticPolicy policy, List<Job> jobs) { }
-    private record Clock(long run, long at, String airport) { }
-    private final SettlementService.Connections connections;
-    private final String airport;
+    protected record Clock(long run, long at, String airport) { }
+    protected final SettlementService.Connections connections;
+    protected final String airport;
     private static final String COLUMNS = "job_id,run_id,job_kind,session_id,user_id,billing_month,currency,state,due_at,attempt_no,failures,retry_seconds,maximum_failures,last_operation,last_status,message,updated_at";
     public AutomaticSettlement(SettlementService.Connections connections, String airport) {
         this.connections = Objects.requireNonNull(connections); this.airport = Objects.requireNonNull(airport);
@@ -39,7 +39,7 @@ public final class AutomaticSettlement {
                 (run_id,subscription_scenario,monthly_scenario,subscription_retry_seconds,monthly_retry_seconds,maximum_failures,updated_at)
                 VALUES (?,?,?,?,?,?,?)
                 """)) {
-            q.setLong(1, run); q.setString(2, p.subscription().name()); q.setString(3, p.monthly().name());
+            q.setLong(1, run); q.setString(2, "APPROVE"); q.setString(3, "APPROVE");
             q.setLong(4, p.subscriptionRetry()); q.setLong(5, p.monthlyRetry()); q.setInt(6, p.maximumFailures()); q.setLong(7, at); q.executeUpdate();
         }
         discover(c, run, at);
@@ -94,14 +94,14 @@ public final class AutomaticSettlement {
     }
 
     /** Subscription parking is collected at the exit camera; immediate digital fines remain separate. */
-    public static void atExit(Connection c, String airport, long run, long at, long session, String plate) throws SQLException {
+    public static void atExit(Connection c, String airport, long run, long at, long session, String plate, PaymentGateway payments) throws SQLException {
         Clock clock = requireRun(c, run, at);
         if (!clock.airport().equals(airport)) throw new SQLException("Automatic exit airport mismatch");
         try (var q = c.prepareStatement("SELECT settlement_route FROM parking_simulation.billing_invoice WHERE session_id=? AND run_id=?")) {
             q.setLong(1, session); q.setLong(2, run);
             try (var r = q.executeQuery()) { if (!r.next() || !r.getString(1).equals("AUTOMATIC_DEBIT")) return; }
         }
-        SettlementService service = service(airport);
+        SettlementService service = service(airport, payments);
         Quote quote = service.automaticQuote(c, run, at, session);
         if (!quote.plate().equals(plate)) throw new SQLException("Automatic exit plate mismatch");
         if (quote.route() != SettlementRoute.AUTOMATIC_DEBIT || quote.blocked() != null) return;
@@ -117,12 +117,12 @@ public final class AutomaticSettlement {
             q.setString(1, "SUB-" + session);
             try (var r = q.executeQuery()) {
                 if (!r.next()) throw new SQLException("Missing subscription collection job");
-                Job j = job(r); if ((j.state().equals("PENDING") || j.state().equals("RETRY")) && j.dueAt() <= at) process(c, run, at, j.id());
+                Job j = job(r); if ((j.state().equals("PENDING") || j.state().equals("RETRY")) && j.dueAt() <= at) process(c, run, at, j.id(), payments);
             }
         }
     }
 
-    public static void process(Connection c, long run, long at, long id) throws SQLException {
+    public static void process(Connection c, long run, long at, long id, PaymentGateway payments) throws SQLException {
         Clock clock = requireRun(c, run, at);
         Job j;
         try (var q = c.prepareStatement("SELECT " + COLUMNS + " FROM parking_simulation.settlement_auto_job WHERE job_id=? AND run_id=? FOR UPDATE")) {
@@ -130,9 +130,11 @@ public final class AutomaticSettlement {
         }
         if ((!j.state().equals("PENDING") && !j.state().equals("RETRY")) || j.dueAt() > at) return;
         AutomaticPolicy p = policy(c, run); String operation = "AUTO-" + id + "-" + (j.attempts() + 1);
+        PaymentGateway attemptGateway=payments instanceof AutomaticPaymentProvider provider
+                ? provider.forAttempt(c,new AutomaticPaymentProvider.Attempt(run,j.kind(),j.failures())) : payments;
         Result result = j.kind().equals("SUBSCRIPTION")
-                ? service(clock.airport()).automaticSubscription(c, run, at, operation, j.session(), p.subscription().response(j.failures()))
-                : service(clock.airport()).automaticMonth(c, run, at, operation, j.user(), j.month(), j.currency(), p.monthly().response(j.failures()));
+                ? service(clock.airport(), attemptGateway).automaticSubscription(c, run, at, operation, j.session())
+                : service(clock.airport(), attemptGateway).automaticMonth(c, run, at, operation, j.user(), j.month(), j.currency());
         boolean done = result.status() == Status.SUCCESS || result.status() == Status.NOTHING_DUE;
         int failures = done ? 0 : j.failures() + 1;
         String state = done ? "DONE" : result.status() == Status.DENY || failures >= j.maximumFailures() ? "REVIEW" : "RETRY";
@@ -161,23 +163,17 @@ public final class AutomaticSettlement {
     }
 
     public Snapshot snapshot() throws SQLException {
-        try (var c = connections.open()) {
-            c.setReadOnly(true); c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ); c.setAutoCommit(false);
-            Clock clock = clock(c, false); AutomaticPolicy p = policy(c, clock.run()); var rows = new ArrayList<Job>();
-            try (var q = c.prepareStatement("SELECT " + COLUMNS + " FROM parking_simulation.settlement_auto_job WHERE run_id=? ORDER BY (state='REVIEW') DESC,(state IN ('PENDING','RETRY')) DESC,updated_at DESC,job_id DESC LIMIT 100")) {
-                q.setLong(1, clock.run()); try (var r = q.executeQuery()) { while (r.next()) rows.add(job(r)); }
-            }
-            c.commit(); return new Snapshot(clock.run(), clock.at(), p, List.copyOf(rows));
+        try(var c=connections.open()) {
+            c.setReadOnly(true);c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);c.setAutoCommit(false);
+            Snapshot snapshot=readSnapshot(c);c.commit();return snapshot;
         }
     }
-    public void scenarios(long expectedRun, AutomaticPolicy.Scenario subscription, AutomaticPolicy.Scenario monthly) throws SQLException {
-        Objects.requireNonNull(subscription); Objects.requireNonNull(monthly);
-        command(expectedRun, (c, clock) -> {
-            try (var q = c.prepareStatement("UPDATE parking_simulation.settlement_auto_policy SET subscription_scenario=?,monthly_scenario=?,updated_at=? WHERE run_id=?")) {
-                q.setString(1, subscription.name()); q.setString(2, monthly.name()); q.setLong(3, clock.at()); q.setLong(4, clock.run());
-                if (q.executeUpdate() != 1) throw new SQLException("Automatic policy is missing");
-            }
-        });
+    protected final Snapshot readSnapshot(Connection c) throws SQLException {
+        Clock clock=clock(c,false);AutomaticPolicy p=policy(c,clock.run());var rows=new ArrayList<Job>();
+        try(var q=c.prepareStatement("SELECT "+COLUMNS+" FROM parking_simulation.settlement_auto_job WHERE run_id=? ORDER BY (state='REVIEW') DESC,(state IN ('PENDING','RETRY')) DESC,updated_at DESC,job_id DESC LIMIT 100")) {
+            q.setLong(1,clock.run());try(var r=q.executeQuery()){while(r.next())rows.add(job(r));}
+        }
+        return new Snapshot(clock.run(),clock.at(),p,List.copyOf(rows));
     }
     public void retry(long expectedRun, long jobId) throws SQLException {
         command(expectedRun, (c, clock) -> {
@@ -187,8 +183,8 @@ public final class AutomaticSettlement {
             }
         });
     }
-    @FunctionalInterface private interface Command { void run(Connection c, Clock clock) throws SQLException; }
-    private void command(long expectedRun, Command work) throws SQLException {
+    @FunctionalInterface protected interface Command { void run(Connection c, Clock clock) throws SQLException; }
+    protected final void command(long expectedRun, Command work) throws SQLException {
         try (var c = connections.open()) {
             c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED); c.setAutoCommit(false);
             try {
@@ -213,10 +209,10 @@ public final class AutomaticSettlement {
         }
     }
     private static AutomaticPolicy policy(Connection c, long run) throws SQLException {
-        try (var q = c.prepareStatement("SELECT subscription_scenario,monthly_scenario,subscription_retry_seconds,monthly_retry_seconds,maximum_failures FROM parking_simulation.settlement_auto_policy WHERE run_id=?")) {
+        try (var q = c.prepareStatement("SELECT subscription_retry_seconds,monthly_retry_seconds,maximum_failures FROM parking_simulation.settlement_auto_policy WHERE run_id=?")) {
             q.setLong(1, run); try (var r = q.executeQuery()) {
                 if (!r.next()) throw new SQLException("Start or resume the airport simulation to initialize automatic collection");
-                return new AutomaticPolicy(AutomaticPolicy.Scenario.valueOf(r.getString(1)), AutomaticPolicy.Scenario.valueOf(r.getString(2)), r.getLong(3), r.getLong(4), r.getInt(5));
+                return new AutomaticPolicy(r.getLong(1),r.getLong(2),r.getInt(3));
             }
         }
     }
@@ -224,7 +220,7 @@ public final class AutomaticSettlement {
         return new Job(r.getLong(1), r.getLong(2), r.getString(3), r.getObject(4, Long.class), r.getString(5), r.getString(6), r.getString(7),
                 r.getString(8), r.getLong(9), r.getInt(10), r.getInt(11), r.getLong(12), r.getInt(13), r.getString(14), r.getString(15), r.getString(16), r.getLong(17));
     }
-    private static SettlementService service(String airport) { return new SettlementService(() -> { throw new SQLException("Use the airport transaction"); }, airport, PaymentGateway.simulated()); }
+    private static SettlementService service(String airport, PaymentGateway payments) { return new SettlementService(() -> { throw new SQLException("Use the airport transaction"); }, airport, payments); }
     private static long monthEnd(String month) { return YearMonth.parse(month).plusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond(); }
     private static String hash(String text) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))); }

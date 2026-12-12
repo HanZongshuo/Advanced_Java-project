@@ -6,6 +6,10 @@
  */
 package org.example.simulation;
 
+import org.example.simulation.demo.DemoSettlementService;
+
+import org.example.application.ZoneOccupancyAlerts;
+
 import static org.example.security.SecurityOperations.*;
 import java.nio.file.Path;
 import java.sql.*;
@@ -182,8 +186,8 @@ public final class SecurityOperationsIntegrationTest {
                 && view.states().get(observed) == org.example.model.ParkingSpot.SpotStatus.AVAILABLE,
                 "physical departure clears the red bay");
         check(get(caseId).sourceResolvedAt() != null, "case records physical clearance");
-        var settlement = new org.example.settlement.SettlementService(prepared.repository()::openConnection, "MIA",
-                org.example.settlement.PaymentGateway.simulated());
+        var settlement = new org.example.simulation.demo.DemoSettlementService(prepared.repository()::openConnection, "MIA",
+                new org.example.simulation.demo.SimulatedPaymentGateway());
         check(settlement.quote(vehicle.id()).fines().compareTo(new java.math.BigDecimal("1000.00")) == 0,
                 "exit still collects the evasion fine");
     }
@@ -208,16 +212,16 @@ public final class SecurityOperationsIntegrationTest {
                     state.setString(1, "OCCUPIED"); state.setString(2, spot); state.addBatch();
                 }
                 state.executeBatch();
-                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                ZoneOccupancyAlerts.update(new org.example.persistence.JdbcParkingStore(c), run, at, threshold);
                 check(zoneNoticeCount(c, run) == 0, "below threshold does not notify");
                 state.setString(1, "OCCUPIED"); state.setString(2, eligible.get(before)); state.executeUpdate();
-                ZoneOccupancyAlerts.update(c, run, at, threshold);
-                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                ZoneOccupancyAlerts.update(new org.example.persistence.JdbcParkingStore(c), run, at, threshold);
+                ZoneOccupancyAlerts.update(new org.example.persistence.JdbcParkingStore(c), run, at, threshold);
                 check(zoneNoticeCount(c, run) == 2, "first crossing notifies both recipients once");
                 state.setString(1, "AVAILABLE"); state.executeUpdate();
-                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                ZoneOccupancyAlerts.update(new org.example.persistence.JdbcParkingStore(c), run, at, threshold);
                 state.setString(1, "OCCUPIED"); state.executeUpdate();
-                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                ZoneOccupancyAlerts.update(new org.example.persistence.JdbcParkingStore(c), run, at, threshold);
                 check(zoneNoticeCount(c, run) == 4, "falling below the threshold rearms the warning");
             } finally {
                 c.rollback();

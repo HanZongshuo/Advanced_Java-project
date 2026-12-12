@@ -15,13 +15,14 @@ import java.util.*;
 import org.example.settlement.SettlementService.Connections;
 
 /** Maintenance commands share the airport clock lock; occupied vehicle state is preserved. */
-public final class MaintenanceService {
+public class MaintenanceService {
     private final Connections connections;
     private final String airport;
     private final DeviceGateway gateway;
     public MaintenanceService(Connections connections, String airport, DeviceGateway gateway) {
         this.connections = Objects.requireNonNull(connections); this.airport = identifier(airport, 191); this.gateway = Objects.requireNonNull(gateway);
     }
+    protected final MaintenanceService usingGateway(DeviceGateway replacement) { return new MaintenanceService(connections,airport,replacement); }
     private record Clock(long run, long at) { }
     private static final String COLUMNS = "r.run_id,r.virtual_at,p.spot_id,l.zone_id,p.status,COALESCE(m.camera_ok,TRUE),COALESCE(m.sensor_ok,TRUE),COALESCE(m.manual_closed,FALSE),COALESCE(m.repair_hold,FALSE),COALESCE(m.revision,0),COALESCE(m.message,'Devices healthy')";
     private static final String SOURCE = """
@@ -70,10 +71,10 @@ public final class MaintenanceService {
         return execute(key, spot, "CLOSE", null, why, revision, "", (c, clock, b) ->
                 save(c, changed(b, b.cameraOk(), b.sensorOk(), true, b.repairHold(), why), "UPDATED", "Bay closed for maintenance. " + why), null);
     }
-    public Result test(String key, String spot, long revision, Component component, Simulation outcome, boolean repair) throws SQLException {
-        Objects.requireNonNull(component); Objects.requireNonNull(outcome);
-        return execute(key, spot, repair ? "REPAIR_TEST" : "SELF_TEST", component, "", revision, outcome.name(), (c, clock, b) -> {
-            Response response = gateway.selfTest(new Request(spot, component, outcome));
+    public Result test(String key, String spot, long revision, Component component, boolean repair) throws SQLException {
+        Objects.requireNonNull(component);
+        return execute(key, spot, repair ? "REPAIR_TEST" : "SELF_TEST", component, "", revision, "", (c, clock, b) -> {
+            Response response = gateway.selfTest(new Request(key, spot, component));
             if (response == null || response.diagnostic() == null) throw new SQLException("Invalid device response");
             boolean ok = response.healthy();
             boolean camera = component == Component.CAMERA && (repair || !ok) ? ok : b.cameraOk();
@@ -132,7 +133,9 @@ public final class MaintenanceService {
                     q.setString(1, key);
                     try (var r = q.executeQuery()) {
                         if (r.next()) {
-                            if (!hash.equals(r.getString(1))) throw new SQLException("Maintenance operation ID reused for a different request");
+                            if (!hash.equals(r.getString(1)) && !(Set.of("SELF_TEST","REPAIR_TEST").contains(kind)
+                                    && org.example.persistence.LegacyDemoFingerprints.deviceTest(c.getCatalog()+"|"+airport+"|"+spot+"|"+kind+"|"+component+"|"+reason+"|"+revision+"|",r.getString(1))))
+                                throw new SQLException("Maintenance operation ID reused for a different request");
                             Result result = new Result(key, r.getString(5), r.getLong(2), r.getLong(3), r.getString(4), r.getString(6)); c.commit(); return result;
                         }
                     }

@@ -6,6 +6,8 @@
  */
 package org.example.settlement.ui;
 
+import org.example.simulation.demo.AutomaticDemoPolicy;
+
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -16,13 +18,13 @@ import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
-import org.example.settlement.AutomaticPolicy.Scenario;
-import org.example.settlement.AutomaticSettlement;
+import org.example.simulation.demo.AutomaticDemoPolicy.Scenario;
+import org.example.simulation.demo.DemoAutomaticSettlement;
 import org.example.settlement.AutomaticSettlement.Job;
 
 final class AutomaticSettlementPane extends BorderPane implements AutoCloseable {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
-    private final AutomaticSettlement service;
+    private final DemoAutomaticSettlement service;
     private final Runnable changed;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> Thread.ofPlatform().daemon().name("automatic-collection-ui").unstarted(r));
     private final TableView<Job> table = new TableView<>();
@@ -32,7 +34,7 @@ final class AutomaticSettlementPane extends BorderPane implements AutoCloseable 
     private final Button refresh = new Button("Refresh jobs"), save = new Button("Save bank simulation"), retry = new Button("Retry selected REVIEW job");
     private long run = -1;
     private boolean busy, closed;
-    AutomaticSettlementPane(AutomaticSettlement service, Runnable changed) {
+    AutomaticSettlementPane(DemoAutomaticSettlement service, Runnable changed, boolean simulationControls) {
         this.service = service; this.changed = changed; setPadding(new Insets(16, 0, 0, 0));
         subscription.getItems().setAll(Scenario.values()); monthly.getItems().setAll(Scenario.values());
         subscription.setId("automatic-subscription-scenario"); monthly.setId("automatic-monthly-scenario");
@@ -41,6 +43,8 @@ final class AutomaticSettlementPane extends BorderPane implements AutoCloseable 
         var note = new Label("Subscriptions are collected at the exit camera. Staff accounts are collected at 00:00 UTC on the first day of the next virtual month. Fines remain payable separately."); note.setWrapText(true);
         var hint = new Label("Close this window and use airport Play / Step to advance time. DECLINE_ONCE / ERROR_ONCE fail the first attempt of a batch, then approve its retry. No real money is collected."); hint.setWrapText(true);
         var choices = new FlowPane(10, 8, new Label("Subscription bank"), subscription, new Label("Monthly bank"), monthly, save);
+        choices.setVisible(simulationControls); choices.setManaged(simulationControls);
+        hint.setVisible(simulationControls); hint.setManaged(simulationControls);
         rules.setWrapText(true); feedback.setWrapText(true);
         var head = new VBox(10, title, note, hint, summary, rules, choices, new HBox(10, refresh, retry), feedback);
         head.setPadding(new Insets(0, 0, 14, 0)); setTop(head);
@@ -63,7 +67,7 @@ final class AutomaticSettlementPane extends BorderPane implements AutoCloseable 
         if (busy || closed) return; controls(true);
         worker.execute(() -> {
             try {
-                var snapshot = service.snapshot();
+                var snapshot = service.demoSnapshot();
                 Platform.runLater(() -> {
                     if (closed) return;
                     if (run != snapshot.run()) { subscription.setValue(snapshot.policy().subscription()); monthly.setValue(snapshot.policy().monthly()); }

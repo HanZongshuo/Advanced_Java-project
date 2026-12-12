@@ -6,6 +6,10 @@
  */
 package org.example.simulation;
 
+import org.example.application.SpotAllocator;
+
+import org.example.model.AllocationRequest;
+
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -117,15 +121,15 @@ public final class GateForecast {
             var planned = ArrivalPlan.read(connection, arrivals, runId, approach.number(), estimate);
             if (planned == null) continue;
             var reading = ArrivalSimulator.plannedReading(approach.number(), planned.request());
-            ArrivalSimulator.Request request;
+            AllocationRequest request;
             try {
-                request = arrivals.resolve(connection, runId, estimate, reading, planned.request());
+                request = new org.example.application.EntryRequestResolver(airport, org.example.persistence.JdbcParkingStore::new).resolve(connection, runId, estimate, reading, planned.request());
             } catch (IllegalArgumentException invalidInput) {
                 continue;
             }
             String plate = request.driver().plate();
             boolean eligible = (booked || !bookedPlates.contains(plate))
-                    && SimulationRunner.rejectionReason(connection, runId, request) == null;
+                    && org.example.application.ParkingEntryService.rejectionReason(new org.example.persistence.JdbcParkingStore(connection), runId, request) == null;
             var closed = LaneClosures.closedAt(closures, estimate);
             boolean accessibleAuthorized=org.example.security.AccessibilityService.authorized(connection,runId,request.driver().id(),plate,estimate);
             var suggested = project(adjusted, allocator, request, estimate, bookedSpot, eligible, closed,accessibleAuthorized);
@@ -164,7 +168,7 @@ public final class GateForecast {
     }
 
     private static SpotAllocator.Recommendation project(Projection projection, SpotAllocator allocator,
-            ArrivalSimulator.Request request, long at, String bookedSpot, boolean eligible, Set<String> closed,boolean accessibleAuthorized) {
+            AllocationRequest request, long at, String bookedSpot, boolean eligible, Set<String> closed,boolean accessibleAuthorized) {
         String plate = request.driver().plate();
         if (!eligible || projection.plates().contains(plate)) return null;
         if (bookedSpot != null && projection.states().get(bookedSpot) == SpotStatus.UNAVAILABLE) bookedSpot = null;

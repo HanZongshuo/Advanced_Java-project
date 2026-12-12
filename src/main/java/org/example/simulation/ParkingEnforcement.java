@@ -10,7 +10,6 @@ import static org.example.simulation.SimulationRunner.EventType.CHECK_ENTRY;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 import org.example.model.ParkingViolation;
 import org.example.simulation.SimulationRunner.EventType;
 
@@ -32,68 +31,6 @@ final class ParkingEnforcement {
         long actualAt = plannedAt + (delayed ? 360 : 0);
         SimulationRunner.enqueue(connection, runId, plannedAt + ENTRY_GRACE_SECONDS, CHECK_ENTRY, arrivalNumber);
         SimulationRunner.enqueue(connection, runId, actualAt, EventType.PARK, arrivalNumber);
-    }
-
-    static void cancel(Connection connection, long runId, long number, EventType type) throws SQLException {
-        try (var update = connection.prepareStatement("""
-                UPDATE parking_simulation.sim_compliance_event SET processed = TRUE
-                WHERE run_id = ? AND reference_number = ? AND event_type = ? AND NOT processed
-                """)) {
-            update.setLong(1, runId);
-            update.setLong(2, number);
-            update.setString(3, type.name());
-            update.executeUpdate();
-        }
-    }
-
-    static void record(Connection connection, long runId, long number, ParkingViolation type, long at,
-            String plate, String assigned, String observed) throws SQLException {
-        long id;
-        try (var insert = connection.prepareStatement("""
-                INSERT INTO parking_simulation.sim_violation
-                    (run_id, arrival_number, violation_type, detected_at, observed_plate, assigned_spot_id,
-                     observed_spot_id, penalty_amount, currency)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, Statement.RETURN_GENERATED_KEYS)) {
-            insert.setLong(1, runId);
-            insert.setLong(2, number);
-            insert.setString(3, type.name());
-            insert.setLong(4, at);
-            insert.setString(5, plate);
-            insert.setString(6, assigned);
-            insert.setString(7, observed);
-            insert.setInt(8, type.penalty());
-            insert.setString(9, ParkingViolation.CURRENCY);
-            insert.executeUpdate();
-            try (var keys = insert.getGeneratedKeys()) {
-                if (!keys.next()) throw new SQLException("Missing parking violation ID");
-                id = keys.getLong(1);
-            }
-        }
-        try (var insert = connection.prepareStatement("""
-                INSERT INTO parking_simulation.sim_security_notice (violation_id, recipient, notified_at)
-                VALUES (?, 'CONTROL_CENTER', ?), (?, 'MOBILE_SECURITY', ?)
-                """)) {
-            insert.setLong(1, id);
-            insert.setLong(2, at);
-            insert.setLong(3, id);
-            insert.setLong(4, at);
-            insert.executeUpdate();
-        }
-    }
-
-    static void resolve(Connection connection, long runId, long number, ParkingViolation type, long at)
-            throws SQLException {
-        try (var update = connection.prepareStatement("""
-                UPDATE parking_simulation.sim_violation SET resolved_at = ?
-                WHERE run_id = ? AND arrival_number = ? AND violation_type = ? AND resolved_at IS NULL
-                """)) {
-            update.setLong(1, at);
-            update.setLong(2, runId);
-            update.setLong(3, number);
-            update.setString(4, type.name());
-            update.executeUpdate();
-        }
     }
 
     static String findWrongSpot(Connection connection, long runId, long number, long at) throws SQLException {
@@ -128,18 +65,8 @@ final class ParkingEnforcement {
         }
     }
 
-    static String activeWrongSpot(Connection connection, long runId, long number) throws SQLException {
-        try (var query = connection.prepareStatement("""
-                SELECT observed_spot_id FROM parking_simulation.sim_violation
-                WHERE run_id = ? AND arrival_number = ? AND violation_type = 'UNAUTHORIZED_PARKING'
-                    AND resolved_at IS NULL
-                """)) {
-            query.setLong(1, runId);
-            query.setLong(2, number);
-            try (var rows = query.executeQuery()) {
-                if (!rows.next()) throw new SQLException("Missing active unauthorized parking violation");
-                return rows.getString(1);
-            }
-        }
+    static void record(Connection c, long run, long number, ParkingViolation type, long at,
+            String plate, String assigned, String observed) throws SQLException {
+        org.example.application.ParkingEnforcementService.record(new org.example.persistence.JdbcParkingStore(c), run, number, type, at, plate, assigned, observed);
     }
 }

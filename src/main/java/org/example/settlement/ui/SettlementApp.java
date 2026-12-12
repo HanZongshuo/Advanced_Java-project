@@ -6,6 +6,10 @@
  */
 package org.example.settlement.ui;
 
+import org.example.simulation.demo.PaymentOutcome;
+
+import org.example.simulation.demo.DemoSettlementService;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -34,26 +38,28 @@ public final class SettlementApp {
     private final Label breakdown = new Label(), explanation = new Label();
     private final TextField month = new TextField();
     private final ChoiceBox<Method> method = new ChoiceBox<>();
-    private final ChoiceBox<Simulation> response = new ChoiceBox<>();
+    private final ChoiceBox<PaymentOutcome> response = new ChoiceBox<>();
     private final TextArea log = new TextArea();
     private final Button digital = new Button("Pay digital balance"), automatic = new Button("Manual subscription debit"),
             monthly = new Button("Manual monthly collection"), refresh = new Button("Refresh");
-    private SettlementService service;
+    private DemoSettlementService service;
     private Quote quote;
     private boolean busy, rendering, closed;
-    private final SettlementService.Connections connections;
+    private final DemoSettlementService.Connections connections;
     private final String airport;
+    private final PaymentGateway payments;
     private final Runnable changed;
 
-    private SettlementApp(SettlementService.Connections connections, String airport, Runnable changed) {
+    private SettlementApp(DemoSettlementService.Connections connections, String airport, PaymentGateway payments, Runnable changed) {
         this.connections = connections;
         this.airport = airport;
+        this.payments = java.util.Objects.requireNonNull(payments);
         this.changed = changed;
     }
 
-    public static Stage openPayment(javafx.stage.Window owner, SettlementService.Connections connections,
-            String airport, Long session, Runnable changed) {
-        var app = new SettlementApp(connections, airport, changed);
+    public static Stage openPayment(javafx.stage.Window owner, DemoSettlementService.Connections connections,
+            String airport, PaymentGateway payments, Long session, Runnable changed) {
+        var app = new SettlementApp(connections, airport, payments, changed);
         var stage = new Stage();
         stage.initOwner(owner);
         app.showStage(stage, session);
@@ -63,7 +69,7 @@ public final class SettlementApp {
     private static String key() { return UUID.randomUUID().toString(); }
 
     private void showStage(Stage stage, Long initialSession) {
-        service = new SettlementService(connections, airport, PaymentGateway.simulated());
+        service = new DemoSettlementService(connections, airport, payments);
         var root = new BorderPane(); root.setPadding(new Insets(12));
         var heading = label("Payment & exit gate", "heading");
         var boundary = label("Pay digital fees and fines here. Use Play / Step in the airport dashboard to process the exit and scheduled debits.", "notice");
@@ -84,7 +90,7 @@ public final class SettlementApp {
         balance.getStyleClass().add("balance"); title.getStyleClass().add("section");
         gateState.getStyleClass().add("gate-state"); breakdown.setWrapText(true); explanation.setWrapText(true);
         method.getItems().setAll(Method.BANK_CARD, Method.MOBILE_PAYMENT, Method.SUBSCRIPTION_CARD); method.getSelectionModel().selectFirst();
-        response.getItems().setAll(Simulation.values()); response.getSelectionModel().selectFirst();
+        response.getItems().setAll(PaymentOutcome.values()); response.getSelectionModel().selectFirst(); response.setDisable(!service.simulationAvailable());
         month.setPromptText("YYYY-MM");
         var paymentOptions = new HBox(10, new VBox(5, label("Digital method", "muted"), method), new VBox(5, label("Simulated provider", "muted"), response));
         var paymentActions = new FlowPane(10, 10, digital, automatic);
@@ -102,7 +108,7 @@ public final class SettlementApp {
         var history = new SettlementRecordsPane(queries, false);
         var ledger = new SettlementRecordsPane(queries, true);
         var tabs = new TabPane(new Tab("Payment & gate", workbench), new Tab("Settlement history", history), new Tab("Monthly ledger", ledger));
-        var automation = AutomaticSettlement.enabled() ? new AutomaticSettlementPane(new AutomaticSettlement(connections, airport), changed) : null;
+        var automation = AutomaticSettlement.enabled() ? new AutomaticSettlementPane(new org.example.simulation.demo.DemoAutomaticSettlement(connections, airport), changed, service.simulationAvailable()) : null;
         if (automation != null) {
             tabs.getTabs().add(new Tab("Automatic collection", automation));
         }
@@ -114,15 +120,15 @@ public final class SettlementApp {
         });
         root.setCenter(tabs);
         digital.setOnAction(event -> {
-            Quote current = quote; Method selected = method.getValue(); Simulation answer = response.getValue();
+            Quote current = quote; Method selected = method.getValue(); PaymentOutcome answer = response.getValue();
             act(() -> service.payDigital(key(), current.sessionId(), current.digitalDue(), selected, answer));
         });
         automatic.setOnAction(event -> {
-            Quote current = quote; Simulation answer = response.getValue();
+            Quote current = quote; PaymentOutcome answer = response.getValue();
             act(() -> service.debitSubscription(key(), current.sessionId(), current.automaticDue(), answer));
         });
         monthly.setOnAction(event -> {
-            Quote current = quote; String period = month.getText().strip(); Simulation answer = response.getValue();
+            Quote current = quote; String period = month.getText().strip(); PaymentOutcome answer = response.getValue();
             act(() -> service.debitMonth(key(), current.userId(), period, current.currency(), answer));
         });
         refresh.setOnAction(event -> load(quote == null ? null : quote.sessionId()));
@@ -212,7 +218,7 @@ public final class SettlementApp {
     }
 
     private void setBusy(boolean value) {
-        busy = value; table.setDisable(value); refresh.setDisable(value); method.setDisable(value); response.setDisable(value);
+        busy = value; table.setDisable(value); refresh.setDisable(value); method.setDisable(value); response.setDisable(value || !service.simulationAvailable());
         month.setDisable(value);
         boolean blocked = value || quote == null || quote.blocked() != null;
         digital.setDisable(blocked || quote.digitalDue().signum() == 0);

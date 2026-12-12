@@ -6,6 +6,10 @@
  */
 package org.example.simulation;
 
+import org.example.simulation.demo.DemoMaintenanceService;
+
+import org.example.simulation.demo.DeviceOutcome;
+
 import static org.example.maintenance.DeviceGateway.*;
 import static org.example.maintenance.Maintenance.*;
 import java.sql.*;
@@ -18,7 +22,7 @@ import org.example.integration.SettlementTestData;
 /** Exercises maintenance against the actual allocator, durable events and MySQL rollback. */
 public final class MaintenanceIntegrationTest {
     private static MiaIntegrationFixture.Prepared prepared;
-    private static MaintenanceService service;
+    private static DemoMaintenanceService service;
     private static int scenarios, checks;
     private static long counter = 2_000_000;
     private record Fixture(long id, String spot, long arrival) { }
@@ -29,7 +33,7 @@ public final class MaintenanceIntegrationTest {
         prepared = MiaIntegrationFixture.prepare(url, directory);
         try (var playback = prepared.repository().openPlayback(prepared.airport(), true)) { }
         prepared = MiaIntegrationFixture.prepare(url, directory);
-        service = new MaintenanceService(prepared.repository()::openConnection, "MIA", DeviceGateway.simulated());
+        service = new DemoMaintenanceService(prepared.repository()::openConnection, "MIA", new org.example.simulation.demo.SimulatedDeviceGateway());
         test("free bay fault, self-tests, explicit reopening and idempotent report replay", MaintenanceIntegrationTest::faultAndRepair);
         test("two failed components and manual maintenance are cleared independently", MaintenanceIntegrationTest::bothDevices);
         test("arrival reservation is redirected away from a failed reserved bay", MaintenanceIntegrationTest::reservation);
@@ -42,6 +46,7 @@ public final class MaintenanceIntegrationTest {
         test("stale reopen racing a hardware fault cannot reopen the failed bay", MaintenanceIntegrationTest::concurrent);
         test("airport/database scope and schema transaction guard", MaintenanceIntegrationTest::scope);
         test("new run carries unresolved device restrictions until explicitly repaired", MaintenanceIntegrationTest::newRun);
+        test("old self-test receipts replay through the outcome-free device API", MaintenanceIntegrationTest::legacySelfTest);
         System.out.println("PASS device maintenance: " + scenarios + " scenarios / " + checks + " assertions");
     }
     @FunctionalInterface private interface Test { void run() throws Exception; }
@@ -66,7 +71,7 @@ public final class MaintenanceIntegrationTest {
             q.setLong(1, run()); try (var r = q.executeQuery()) { if (!r.next()) throw new AssertionError("No free fixture bay"); return r.getString(1); }
         }
     }
-    private static void repair(String spot, Component component) throws Exception { service.test(key(), spot, bay(spot).revision(), component, Simulation.PASS, true); }
+    private static void repair(String spot, Component component) throws Exception { service.test(key(), spot, bay(spot).revision(), component, DeviceOutcome.PASS, true); }
     private static void clean(String spot) throws Exception {
         if (!bay(spot).cameraOk()) repair(spot, Component.CAMERA);
         if (!bay(spot).sensorOk()) repair(spot, Component.SENSOR);
@@ -81,8 +86,8 @@ public final class MaintenanceIntegrationTest {
         check(mismatch, "changed payload with same id rejected");
         check(service.reopen(key(), spot, before).status().equals("DENIED"), "stale operator cannot open");
         check(service.reopen(key(), spot, bay(spot).revision()).status().equals("DENIED"), "failed camera blocks reopen");
-        check(service.test(key(), spot, bay(spot).revision(), Component.CAMERA, Simulation.FAIL, true).status().equals("TEST_FAILED"), "failed repair check retained");
-        service.test(key(), spot, bay(spot).revision(), Component.CAMERA, Simulation.PASS, false);
+        check(service.test(key(), spot, bay(spot).revision(), Component.CAMERA, DeviceOutcome.FAIL, true).status().equals("TEST_FAILED"), "failed repair check retained");
+        service.test(key(), spot, bay(spot).revision(), Component.CAMERA, DeviceOutcome.PASS, false);
         check(!bay(spot).cameraOk(), "a standalone check does not clear the reported fault workflow");
         repair(spot, Component.CAMERA);
         check(bay(spot).cameraOk() && bay(spot).repairHold() && physical(spot).equals("UNAVAILABLE"), "successful repair still requires explicit open");
@@ -194,7 +199,13 @@ public final class MaintenanceIntegrationTest {
             check(state(f.id()).equals("PENDING") && text("SELECT spot_id FROM parking_simulation.sim_session WHERE session_id=?", f.id()).equals(f.spot()), "unavailable replacements do not lose the assignment");
             check(service.history(f.spot()).stream().anyMatch(h -> h.status().equals("WAITING")), "waiting condition reported");
         } finally {
-            for (String spot : temporarilyClosed) sql("UPDATE mia_parking_spot SET status='AVAILABLE' WHERE spot_id=? AND status='UNAVAILABLE'", spot);
+            try (var c = connect(); var q = c.prepareStatement(
+                    "UPDATE mia_parking_spot SET status='AVAILABLE' WHERE spot_id=? AND status='UNAVAILABLE'")) {
+                c.setAutoCommit(false);
+                for (String spot : temporarilyClosed) { q.setString(1, spot); q.addBatch(); }
+                q.executeBatch();
+                c.commit();
+            }
         }
         advance(61); check(state(f.id()).equals("PARKED"), "pending driver recovers when replacement capacity returns");
         check(scalar("SELECT COUNT(*) FROM parking_simulation.sim_violation WHERE run_id=? AND arrival_number=? AND violation_type='ENTRY_TIMEOUT'", run(), f.arrival()) == 0, "maintenance waiting does not generate a false travel fine");
@@ -228,7 +239,7 @@ public final class MaintenanceIntegrationTest {
     }
     private static void replay() throws Exception {
         String spot = free(); long at = now(), run = run(); service.fault(key(), spot, Component.CAMERA, "Replay");
-        var recreated = new MaintenanceService(prepared.repository()::openConnection, "MIA", DeviceGateway.simulated());
+        var recreated = new DemoMaintenanceService(prepared.repository()::openConnection, "MIA", new org.example.simulation.demo.SimulatedDeviceGateway());
         check(recreated.page(spot, "", "FAULT", 0, 10).total() == 1, "new service recovers persistent device state");
         advance(1); clean(spot);
         check(prepared.repository().readSimulationView("MIA", at, run).states().get(spot) == org.example.model.ParkingSpot.SpotStatus.UNAVAILABLE, "historical view remains closed before repair");
@@ -245,12 +256,12 @@ public final class MaintenanceIntegrationTest {
     }
     private static void scope() throws Exception {
         String spot = free(); String before = physical(spot); boolean denied = false;
-        try { new MaintenanceService(prepared.repository()::openConnection, "FOREIGN", DeviceGateway.simulated()).fault(key(), spot, Component.CAMERA, "Foreign"); }
+        try { new DemoMaintenanceService(prepared.repository()::openConnection, "FOREIGN", new org.example.simulation.demo.SimulatedDeviceGateway()).fault(key(), spot, Component.CAMERA, "Foreign"); }
         catch (SQLException expected) { denied = true; }
         check(denied && physical(spot).equals(before), "foreign airport cannot modify bay");
         try (var c = connect(); var q = c.createStatement()) { q.execute("CREATE DATABASE IF NOT EXISTS maintenance_other_layout"); }
         denied = false;
-        try { new MaintenanceService(() -> { var c = connect(); c.setCatalog("maintenance_other_layout"); return c; }, "MIA", DeviceGateway.simulated()).fault(key(), spot, Component.CAMERA, "Foreign"); }
+        try { new DemoMaintenanceService(() -> { var c = connect(); c.setCatalog("maintenance_other_layout"); return c; }, "MIA", new org.example.simulation.demo.SimulatedDeviceGateway()).fault(key(), spot, Component.CAMERA, "Foreign"); }
         catch (SQLException expected) { denied = true; } check(denied, "foreign database cannot target airport");
         try (var c = connect()) { c.setAutoCommit(false); denied = false; try { MaintenanceSchema.initialize(c); } catch (SQLException expected) { denied = true; } c.rollback(); }
         check(denied, "schema setup cannot commit active transactions");
@@ -263,6 +274,22 @@ public final class MaintenanceIntegrationTest {
         check(run() != old && !bay(spot).cameraOk() && physical(spot).equals("UNAVAILABLE"), "new simulation does not silently repair a faulty device");
         check(service.history(spot).stream().anyMatch(h -> h.kind().equals("RUN_BASELINE")), "new run restriction baseline recorded");
         clean(spot); check(physical(spot).equals("AVAILABLE"), "new run still supports explicit recovery");
+    }
+    private static void legacySelfTest() throws Exception {
+        String spot=free(),operation=key();long revision=bay(spot).revision();
+        Result original=service.test(operation,spot,revision,Component.CAMERA,DeviceOutcome.PASS,false);
+        try(var c=connect();var q=c.prepareStatement("UPDATE parking_simulation.maintenance_operation SET payload_hash=? WHERE operation_id=?")) {
+            String canonical=c.getCatalog()+"|MIA|"+spot+"|SELF_TEST|CAMERA||"+revision+"|PASS";
+            q.setString(1,java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+            q.setString(2,operation);q.executeUpdate();
+        }
+        var core=new org.example.maintenance.MaintenanceService(prepared.repository()::openConnection,"MIA",request -> {
+            throw new AssertionError("A replay must not run the physical device again");
+        });
+        check(core.test(operation,spot,revision,Component.CAMERA,false).equals(original),"legacy self-test record remains idempotent");
+        boolean rejected=false;
+        try { core.test(operation,spot,revision,Component.SENSOR,false); } catch(SQLException expected) { rejected=true; }
+        check(rejected,"changed component is rejected even for a legacy receipt");
     }
     private static String text(String sql, Object... values) throws Exception {
         try (var c = connect(); var q = c.prepareStatement(sql)) { for (int n = 0; n < values.length; n++) q.setObject(n + 1, values[n]); try (var r = q.executeQuery()) { if (!r.next()) throw new AssertionError("Missing fixture row"); return r.getString(1); } }

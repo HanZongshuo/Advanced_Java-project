@@ -228,7 +228,9 @@ public final class BillingIntegrationTest {
     private static void crashWriter(String mode, long runId) throws Exception {
         Connection connection = connect(); connection.setAutoCommit(false);
         var event = nextEvent(connection, runId);
-        new ParkingLifecycleSimulator(new BillingService(policy)).process(connection, run(connection, runId), event);
+        new ParkingLifecycleSimulator(new BillingService(policy), null, null,
+                    new org.example.device.SimulatedParkingSpotDevice(), new org.example.device.SimulatedExitGate(),
+                    new org.example.simulation.demo.SimulatedPaymentGateway()).process(connection, run(connection, runId), event);
         if (mode.equals("--crash-after")) { acknowledge(connection, event); connection.commit(); Runtime.getRuntime().halt(28); }
         Runtime.getRuntime().halt(27);
     }
@@ -242,7 +244,8 @@ public final class BillingIntegrationTest {
         repository.initializeIfEmpty(BillingIntegrationTest::seedLayout);
         AirportConfiguration layout = repository.load();
         var forecast = new GateForecast(layout);
-        try (var playback = repository.openPlayback(layout); var connection = repository.openConnection()) {
+        // This assertion deliberately observes arrival #1; keep repeated suite runs independent.
+        try (var playback = repository.openPlayback(layout, true); var connection = repository.openConnection()) {
             var preview = firstArrival(forecast, connection);
             check(preview.atBay() != null, "first arrival has a predicted bay and ETA");
             playback.step();
@@ -418,7 +421,9 @@ public final class BillingIntegrationTest {
             try (var query = connection.prepareStatement("SELECT run_id FROM parking_simulation.sim_event WHERE event_id=?")) {
                 query.setLong(1, event.id()); try (var rows = query.executeQuery()) { rows.next(); runId = rows.getLong(1); }
             }
-            new ParkingLifecycleSimulator(new BillingService(policy)).process(connection, run(connection, runId), event);
+            new ParkingLifecycleSimulator(new BillingService(policy), null, null,
+                    new org.example.device.SimulatedParkingSpotDevice(), new org.example.device.SimulatedExitGate(),
+                    new org.example.simulation.demo.SimulatedPaymentGateway()).process(connection, run(connection, runId), event);
             acknowledge(connection, event); connection.commit();
         } catch (SQLException | RuntimeException e) { connection.rollback(); throw e; }
         finally { connection.setAutoCommit(true); }

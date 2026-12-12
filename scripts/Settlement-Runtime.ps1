@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $taskSettlementRoot = Split-Path $PSScriptRoot -Parent
+$taskSettlementTarget = if ($env:PARKING_TEST_TARGET) { [IO.Path]::GetFullPath($env:PARKING_TEST_TARGET) } else { Join-Path $taskSettlementRoot 'target' }
+if ((Split-Path $taskSettlementTarget -Leaf) -ne 'target') { throw 'PARKING_TEST_TARGET must name a target directory.' }
 $taskPeerRuntime = Join-Path (Split-Path $taskSettlementRoot -Parent) 'Advanced_Java-project\.local'
 
 function Find-SettlementFile([string[]]$Candidates, [string]$Description) {
@@ -39,8 +41,8 @@ function Assert-SettlementServer([string]$Runtime, [int]$Port) {
     return $taskServerId
 }
 function Start-SettlementServer($Dependencies, [string]$Name, [int]$Port) {
-    if ($Name -notin @('settlement-it','integration-it')) { throw 'Invalid isolated runtime name.' }
-    $taskRuntime = Join-Path $taskSettlementRoot "target\$Name"
+    if ($Name -notin @('settlement-it','integration-it','mysql-billing-it')) { throw 'Invalid isolated runtime name.' }
+    $taskRuntime = Join-Path $taskSettlementTarget $Name
     $taskData = Join-Path $taskRuntime 'data'
     New-Item -ItemType Directory -Path $taskRuntime -Force | Out-Null
     if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {

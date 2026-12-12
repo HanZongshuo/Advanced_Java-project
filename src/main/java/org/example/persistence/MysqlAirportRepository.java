@@ -24,7 +24,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.Objects;
-import java.util.function.Supplier;
+import org.example.bootstrap.RuntimeConfiguration;
+import org.example.bootstrap.RuntimeProfile;
 import org.example.billing.BillingRepository;
 import org.example.billing.BillingView;
 import org.example.model.AirportConfiguration;
@@ -46,17 +47,17 @@ public final class MysqlAirportRepository {
     private final String url;
     private final String user;
     private final String password;
-    private final Supplier<SimulationRunner> runners;
+    private final RuntimeProfile runtime;
 
     public MysqlAirportRepository(String url, String user, String password) {
-        this(url, user, password, MysqlAirportRepository::simulatedRunner);
+        this(url, user, password, RuntimeConfiguration.load());
     }
 
-    public MysqlAirportRepository(String url, String user, String password, Supplier<SimulationRunner> runners) {
+    public MysqlAirportRepository(String url, String user, String password, RuntimeProfile runtime) {
         this.url = url;
         this.user = user;
         this.password = password;
-        this.runners = Objects.requireNonNull(runners);
+        this.runtime = Objects.requireNonNull(runtime);
     }
 
     public static MysqlAirportRepository fromEnvironment() {
@@ -84,14 +85,11 @@ public final class MysqlAirportRepository {
 
     public void runSimulation(AirportConfiguration airport, int maxEvents) throws IOException, SQLException {
         try (Connection connection = openConnection()) {
-            runners.get().run(connection, airport, maxEvents);
+            runtime.newRunner().run(connection, airport, maxEvents);
         }
     }
 
-    private static SimulationRunner simulatedRunner() {
-        return new SimulationRunner(new org.example.device.SimulatedEntryGate(),
-                new org.example.device.SimulatedParkingSpotDevice(), new org.example.device.SimulatedExitGate());
-    }
+    public RuntimeProfile runtime() { return runtime; }
 
     public SimulationRunner.Playback openPlayback(AirportConfiguration airport) throws IOException, SQLException {
         return openPlayback(airport, false);
@@ -101,7 +99,7 @@ public final class MysqlAirportRepository {
             throws IOException, SQLException {
         Connection connection = openConnection();
         try {
-            return runners.get().open(connection, airport, newRun);
+            return runtime.newRunner().open(connection, airport, newRun);
         } catch (IOException | SQLException | RuntimeException error) {
             try {
                 connection.close();

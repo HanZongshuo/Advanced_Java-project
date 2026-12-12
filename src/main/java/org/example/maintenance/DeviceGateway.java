@@ -6,14 +6,10 @@
  */
 package org.example.maintenance;
 
-/** Replaceable hardware self-test port; the bundled implementation has no real device side effects. */
+/** Physical self-test request and observed result. Simulation controls belong to the device adapter. */
 public interface DeviceGateway {
     enum Component { CAMERA, SENSOR }
-    enum Simulation { PASS, FAIL }
-    record Request(String spot, Component component, Simulation simulation) { }
-    record Response(boolean healthy, String diagnostic) { }
+    record Request(String operationId,String spot,Component component) { }
+    record Response(boolean healthy,String diagnostic) { }
     Response selfTest(Request request);
-    static DeviceGateway simulated() {
-        return request -> new Response(request.simulation() == Simulation.PASS, request.component() + (request.simulation() == Simulation.PASS ? " self-test passed" : " self-test failed"));
-    }
 }

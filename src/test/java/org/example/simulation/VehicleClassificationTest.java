@@ -1,4 +1,14 @@
+/*
+ *Team members:
+ * Zongshuo Han 2026248002
+ * Yuxuan Ma 2026248004
+ * Qing Wang 2026248075
+ */
 package org.example.simulation;
+
+import org.example.application.SpotAllocator;
+
+import org.example.model.AllocationRequest;
 
 import java.util.HashMap;
 import java.util.Set;
@@ -36,12 +46,12 @@ public final class VehicleClassificationTest {
         System.out.println("PASS vehicle classification and MIA bay allocation");
     }
 
-    private static ArrivalSimulator.Request request(VehicleType registered, int width, int length, int height) {
-        var driver = new ArrivalSimulator.Driver("USER", "ID", UserType.OCCASIONAL, true, "PLATE", registered,
+    private static AllocationRequest request(VehicleType registered, int width, int length, int height) {
+        var driver = new AllocationRequest.Driver("USER", "ID", UserType.OCCASIONAL, true, "PLATE", registered,
                 null, 0, 0, false);
-        var flight = new ArrivalSimulator.FlightChoice(1, "T1", true, 1800, "MIA-TEST", "TEST", "JFK");
-        return new ArrivalSimulator.Request(driver, new Dimensions(width, length, height), flight, false,
-                false, false, false, 7200, 30, 60);
+        var flight = new AllocationRequest.FlightChoice(1, "T1", true, 1800, "MIA-TEST", "TEST", "JFK");
+        return new AllocationRequest(driver, new Dimensions(width, length, height), flight, false,
+                false, false, false, 7200);
     }
 
     private static void check(boolean condition, String description) {
