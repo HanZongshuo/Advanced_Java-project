@@ -113,8 +113,12 @@ public final class SettlementService {
                 (c, clock) -> passage(c, clock, key, permitId, observed, gateId));
     }
 
+    @FunctionalInterface
+    interface GateRelease { void release() throws SQLException; }
+
     /** Joins the airport event transaction. The caller commits passage, source EXIT and event together. */
-    public Result completeAirportExit(Connection c, long run, long at, long session, String plate, String gate) throws SQLException {
+    Result completeAirportExit(Connection c, long run, long at, long session, String plate, String gate,
+            GateRelease release) throws SQLException {
         if (c.getAutoCommit()) throw new SQLException("Airport exit requires an explicit event transaction");
         Clock current = clock(c, true);
         if (current.run() != run || at < current.at()) throw new SQLException("Airport exit run or clock mismatch");
@@ -125,6 +129,7 @@ public final class SettlementService {
                 new SettlementAudit.Request(null, null, observed, gateId, null), eventClock,
                 (connection, clock) -> authorize(connection, clock, request, session, observed, gateId));
         if (permission.status() != Status.ALLOW) return permission;
+        release.release();
         String pass = "AIRPORT-PASS-" + session + "-" + at;
         return perform(c, pass, "GATE_PASS", null, "", request + "|" + observed + "|" + gateId,
                 new SettlementAudit.Request(null, null, observed, gateId, request), eventClock,

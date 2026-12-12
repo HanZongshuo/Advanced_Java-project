@@ -24,24 +24,20 @@ import org.example.model.AirportConfiguration;
 import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.User.UserType;
 import org.example.device.EntryGate;
-import org.example.device.SimulatedEntryGate;
+import org.example.device.ExitGate;
 import org.example.device.ParkingSpotDevice;
-import org.example.device.SimulatedParkingSpotDevice;
 
 public final class SimulationRunner {
     private static final long SEED = 20_261_201L;
     private static final int SECONDS_PER_DAY = 86_400;
     private final EntryGate entryGate;
     private final ParkingSpotDevice spotDevice;
-    public SimulationRunner() {
-        this(new SimulatedEntryGate(),
-                new SimulatedParkingSpotDevice());
-    }
+    private final ExitGate exitGate;
 
-    public SimulationRunner(EntryGate entryGate,
-                            ParkingSpotDevice spotDevice) {
+    public SimulationRunner(EntryGate entryGate, ParkingSpotDevice spotDevice, ExitGate exitGate) {
         this.entryGate = entryGate;
         this.spotDevice = spotDevice;
+        this.exitGate = exitGate;
     }
 
     public void run(Connection connection, AirportConfiguration airport, int maxEvents)
@@ -81,13 +77,14 @@ public final class SimulationRunner {
                 ScenarioStore.freeze(connection, run.id(), settings);
             }
             Reservations.seed(connection, run);
+            ZoneOccupancyAlerts.update(connection, run.id(), run.virtualAt(), airport.settings().occupancyWarningPercent());
             var arrivals = new ArrivalSimulator(connection, run.id(), airport, settings);
             ArrivalPlan.initialize(connection, run, arrivals);
             if (org.example.settlement.AutomaticSettlement.enabled())
                 org.example.settlement.AutomaticSettlement.initializeRun(connection, run.id(), run.virtualAt());
             if (org.example.security.SecuritySchema.enabled()) org.example.security.SecurityService.sync(connection, run.id(), run.virtualAt());
             connection.commit();
-            return new Playback(connection, airport, run, billing, arrivals, settings, entryGate, spotDevice,!created);
+            return new Playback(connection, airport, run, billing, arrivals, settings, entryGate, spotDevice, exitGate, !created);
         } catch (IOException | SQLException | RuntimeException error) {
             rollback(connection, error);
             throw error;
@@ -115,6 +112,7 @@ public final class SimulationRunner {
                          ScenarioSettings settings,
                          EntryGate entryGate,
                          ParkingSpotDevice spotDevice,
+                         ExitGate exitGate,
                          boolean restoredFromBackup) {
             this.connection = connection;
             this.airport = airport;
@@ -127,7 +125,7 @@ public final class SimulationRunner {
 
             allocator = new SpotAllocator(airport);
             lifecycle = new ParkingLifecycleSimulator(
-                    billing, settings, airport, spotDevice);
+                    billing, settings, airport, spotDevice, exitGate);
         }
 
         public void closeLane(String lane, long reopensAt) throws SQLException {
@@ -210,6 +208,11 @@ public final class SimulationRunner {
                             arrive(connection, run, event, arrivals, allocator, settings,entryGate, airport);
                         } else {
                             completed = lifecycle.process(connection, run, event);
+                        }
+                        if (event.type() == EventType.ARRIVAL || event.type() == EventType.LEAVE_SPOT
+                                || event.type() == EventType.PARK || event.type() == EventType.RELOCATE) {
+                            ZoneOccupancyAlerts.update(connection, run.id(), event.at(),
+                                    airport.settings().occupancyWarningPercent());
                         }
                         if (org.example.security.SecuritySchema.enabled()) org.example.security.SecurityService.sync(connection, run.id(), event.at());
                         if (completed) checkpoint(connection, run.id(), event);
@@ -467,12 +470,23 @@ public final class SimulationRunner {
                 .orElseThrow(() -> new SQLException("Missing hold for a scheduled parking reservation")) : null;
         var planned = ArrivalPlan.read(connection, arrivals, run.id(), number, at);
         if (planned == null) throw new SQLException("Missing planned arrival " + number);
-        var request = entryGate.capture(planned.request());
+        var reading = entryGate.capture(ArrivalSimulator.plannedReading(number, planned.request()));
+        ArrivalSimulator.Request request = planned.request();
+        String rejection;
+        try {
+            request = arrivals.resolve(connection, run.id(), at, reading, planned.request());
+            rejection = rejectionReason(connection, run.id(), request);
+        } catch (IllegalArgumentException invalidInput) {
+            rejection = invalidInput.getMessage();
+        }
 
         SpotAllocator.Recommendation recommendation = null;
-        String rejection = rejectionReason(connection, run.id(), request);
+        if (rejection == null && booking != null && !booking.plate().equals(request.driver().plate())) {
+            rejection = "RESERVATION_PLATE_MISMATCH";
+        }
+        String plate = request.driver().plate();
         if (rejection == null && booking == null
-                && holds.values().stream().anyMatch(hold -> hold.plate().equals(request.driver().plate()))) {
+                && holds.values().stream().anyMatch(hold -> hold.plate().equals(plate))) {
             rejection = "VEHICLE_HAS_PENDING_RESERVATION";
         }
         if (rejection == null) {
@@ -484,8 +498,14 @@ public final class SimulationRunner {
         }
         saveRequest(connection, run.id(), number, at, request, recommendation, rejection);
         if (recommendation != null) {
-            entryGate.open();
+            entryGate.open(reading.gateId());
+            try {
+                if (!entryGate.isOpen(reading.gateId())) throw new SQLException("Entry gate did not open");
+            } finally {
+                entryGate.close(reading.gateId());
+            }
         }
+        recordEntry(connection, run.id(), number, at, reading, recommendation != null);
         if (booking != null) {
             Reservations.close(connection, run.id(), booking.id(), at, recommendation != null);
             if (org.example.maintenance.MaintenanceSchema.enabled() && recommendation != null && !recommendation.spotId().equals(booking.spotId())) {
@@ -503,20 +523,45 @@ public final class SimulationRunner {
                 enqueue(connection, run.id(), Math.max(at, next), EventType.ARRIVAL, number + 1);
             }
         }
-        if (recommendation != null && entryGate.isOpen()) {
+        if (recommendation != null) {
             double distance = airport.walkingDistanceMeters(recommendation.spotId(),
                     request.flight().terminalId()).orElse(300);
             double occupancy = travelOccupancy(connection);
-            boolean delayed = settings.occurs(run.seed(), number, 7, settings.entryDelay());
-            int travel = TravelTimeCalculator.travelSeconds(distance, occupancy, delayed,
-                    run.seed() ^ (number * 0x9E3779B97F4A7C15L));
+            int travel = entryTravelSeconds(distance, occupancy, settings, run.seed(), number);
             int timeout = TravelTimeCalculator.timeoutSeconds(distance, occupancy);
-            if (delayed) travel = Math.max(travel, timeout + 1);
             enqueue(connection, run.id(), at + timeout, EventType.CHECK_ENTRY, number);
             enqueue(connection, run.id(), at + travel, EventType.PARK, number);
-
-            entryGate.close();
         }
+    }
+
+    private static void recordEntry(Connection connection, long run, long number, long at,
+            EntryGate.Reading reading, boolean admitted) throws SQLException {
+        var input = reading.request();
+        try (var insert = connection.prepareStatement("""
+                INSERT INTO parking_simulation.sim_entry_gate (session_id,gate_id,observed_plate,crossed_at,
+                        departure_flight,arrival_flight,destination_terminal,airline_code,supplied_subscription)
+                SELECT session_id,?,?,?,?,?,?,?,? FROM parking_simulation.sim_session WHERE run_id=? AND arrival_number=?
+                """)) {
+            insert.setString(1, reading.gateId());
+            insert.setString(2, input.vehicle().licensePlate());
+            insert.setObject(3, admitted ? at : null, Types.BIGINT);
+            insert.setString(4, input.departureFlightNumber());
+            insert.setString(5, input.arrivalFlightNumber());
+            insert.setString(6, input.terminalId());
+            insert.setString(7, input.airlineCode());
+            insert.setString(8, input.subscriptionNumber());
+            insert.setLong(9, run);
+            insert.setLong(10, number);
+            insert.executeUpdate();
+        }
+    }
+
+    static int entryTravelSeconds(double distance, double occupancy, ScenarioSettings settings,
+            long seed, long arrivalNumber) {
+        boolean delayed = settings.occurs(seed, arrivalNumber, 7, settings.entryDelay());
+        int travel = TravelTimeCalculator.travelSeconds(distance, occupancy, delayed,
+                seed ^ (arrivalNumber * 0x9E3779B97F4A7C15L));
+        return delayed ? Math.max(travel, TravelTimeCalculator.timeoutSeconds(distance, occupancy) + 1) : travel;
     }
 
     static double travelOccupancy(Connection connection) throws SQLException {

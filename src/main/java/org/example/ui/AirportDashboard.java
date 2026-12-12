@@ -23,22 +23,28 @@ import java.util.concurrent.Executors;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
+import javafx.scene.control.Control;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TitledPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -62,6 +68,7 @@ import org.example.simulation.SimulationRunner;
 import org.example.billing.BillingView;
 
 public final class AirportDashboard {
+    private static final PseudoClass CURRENT = PseudoClass.getPseudoClass("current");
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("MMM dd  ·  HH:mm:ss 'UTC'", Locale.ENGLISH)
             .withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH)
@@ -82,32 +89,29 @@ public final class AirportDashboard {
     private final Slider scrubber = new Slider();
     private final ChoiceBox<Speed> speeds = new ChoiceBox<>();
     private final ToggleButton overviewTab = new ToggleButton("Overview");
-    private final ToggleButton zoneTab = new ToggleButton("Zone detail");
     private final ToggleButton replayTab = new ToggleButton("Replay");
     private final ToggleButton gateTab = new ToggleButton("Gate");
     private final GatePanel gatePanel;
     private final DeparturePanel departurePanel = new DeparturePanel(this::openSettlementForSession);
     private final TabPane gateViews = new TabPane();
-    private final ToggleButton settingsTab = new ToggleButton("User settings");
+    private final MenuButton operations = new MenuButton("Operations");
+    private final ToggleGroup navigationTabs = new ToggleGroup();
     private final ScenarioPanel scenarioPanel;
     private final ChoiceBox<Long> replayRuns = new ChoiceBox<>();
     private boolean updatingReplayRuns;
     private final GateForecast gateForecast;
-    private final ToggleButton billingTab = new ToggleButton("Bills");
     private final BillingPanel billingPanel = new BillingPanel(() -> request(Request.REFRESH),
             org.example.settlement.AirportExitIntegration.enabled() ? this::openSettlement : null);
     private Stage paymentStage;
-    private final ToggleButton statisticsTab = new ToggleButton("Statistics");
     private final org.example.statistics.ui.StatisticsPanel statisticsPanel;
-    private final ToggleButton maintenanceTab = new ToggleButton("Maintenance");
     private final org.example.maintenance.MaintenanceService maintenanceService;
     private final org.example.maintenance.ui.MaintenancePanel maintenancePanel;
     private List<org.example.maintenance.Maintenance.Bay> maintenanceAlerts = List.of();
-    private final ToggleButton securityTab = new ToggleButton("Security");
     private final org.example.security.SecurityService securityService;
     private final org.example.security.ui.SecurityPanel securityPanel;
     private List<org.example.security.SecurityOperations.Notice> securityUpdates = List.of();
     private final Label overall = new Label();
+    private final Tooltip occupancyTooltip = new Tooltip();
     private final Label recoveryStatus = new Label("Checking saved data...");
     private boolean recoveryStatusInitialized = false;
     private final ProgressBar overallProgress = new ProgressBar(0);
@@ -117,7 +121,6 @@ public final class AirportDashboard {
     private final Label exitedTotal = new Label();
     private final Label rejectedTotal = new Label();
     private final VBox rejectionFeed = new VBox(6);
-    private final VBox exitFeed = new VBox(6);
     private final VBox zoneExitFeed = new VBox(6);
     private final Label zoneTitle = sectionTitle("");
     private final Label zoneSummary = new Label();
@@ -131,6 +134,8 @@ public final class AirportDashboard {
     private final VBox categories = new VBox(8);
     private final VBox alerts = new VBox(6);
     private final VBox securityFeed = new VBox(6);
+    private List<CaseAlert> shownCases;
+    private List<SimulationView.Violation> shownViolations;
     private final ChoiceBox<String> zonePicker = new ChoiceBox<>();
     private final ChoiceBox<LaneGroup> lanePicker = new ChoiceBox<>();
     private final TextField search = new TextField();
@@ -139,6 +144,7 @@ public final class AirportDashboard {
     private final VBox spotDetails = new VBox(8);
 
     private final LaneCanvas laneCanvas = new LaneCanvas(this::selectSpot);
+    private final ScrollPane laneScroll = scroll(laneCanvas);
     private final LaneCanvas replayLanes = new LaneCanvas(spot -> {
         replaySpot = spot;
         renderReplay();
@@ -246,57 +252,61 @@ public final class AirportDashboard {
     private Node buildHeader() {
         var name = new Label(airport.airportId() + " Parking");
         name.getStyleClass().add("brand");
-        var subtitle = new Label(airport.name());
-        subtitle.getStyleClass().add("muted");
+        attachDetails(name, airport.name());
         var aircraft = new Polygon(0, 12, 11, 13, 23, 0, 30, 0, 24, 13,
                 35, 11, 39, 15, 24, 21, 21, 34, 16, 34, 16, 23, 8, 25, 5, 22, 10, 18, 0, 16);
         aircraft.getStyleClass().add("brand-mark");
-        var identity = new HBox(13, aircraft, name, subtitle);
+        var identity = new HBox(9, aircraft, name);
         identity.setAlignment(Pos.CENTER_LEFT);
 
         overall.getStyleClass().add("metric");
-        overviewCounts.getStyleClass().add("muted");
+        overviewCounts.getStyleClass().add("caption");
+        var occupancyTitle = new Label("Overall occupancy");
+        occupancyTitle.getStyleClass().add("occupancy-title");
         overallProgress.setMaxWidth(Double.MAX_VALUE);
-        var kpi = new HBox(17, new VBox(5, sectionTitle("Overall occupancy"), overallProgress, overviewCounts), overall);
+        var kpi = new HBox(10, new VBox(3, occupancyTitle, overallProgress, overviewCounts), overall);
         kpi.setAlignment(Pos.CENTER_LEFT);
         kpi.getStyleClass().add("header-kpi");
-        var identityRow = new HBox(18, identity, stretch(), kpi);
-        identityRow.setAlignment(Pos.CENTER_LEFT);
-        var navigation = new HBox(9);
-        var bar = new VBox(10, identityRow, navigation);
+        occupancyTooltip.setShowDelay(Duration.millis(250));
+        Tooltip.install(kpi, occupancyTooltip);
+        var navigation = new HBox(6);
+        navigation.setAlignment(Pos.CENTER_LEFT);
+        var bar = new HBox(16, identity, navigation, stretch(), kpi);
+        bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("header");
 
         overviewTab.setId("overview-tab");
-        zoneTab.setId("zone-tab");
         replayTab.setId("replay-tab");
         gateTab.setId("gate-tab");
         var gateIcon = new javafx.scene.shape.SVGPath();
         gateIcon.setContent("M2 15 V5 H6 V15 Z M6 6 L19 1 L21 4 L6 10 M11 4 L13 7 M16 2 L18 5");
         gateIcon.getStyleClass().add("gate-nav-icon");
         gateTab.setGraphic(gateIcon);
-        billingTab.setId("billing-tab");
-        var toggles = new ToggleGroup();
-        for (ToggleButton tab : List.of(overviewTab, zoneTab, replayTab, gateTab, billingTab, statisticsTab, maintenanceTab, securityTab, settingsTab)) {
-            tab.setToggleGroup(toggles);
+        for (ToggleButton tab : List.of(overviewTab, gateTab, replayTab)) {
+            tab.setToggleGroup(navigationTabs);
             tab.getStyleClass().add("nav-tab");
         }
         overviewTab.setOnAction(event -> showScreen(Screen.OVERVIEW));
-        zoneTab.setOnAction(event -> openZone(selectedZone));
-        replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
         gateTab.setOnAction(event -> showScreen(Screen.GATE));
-        billingTab.setOnAction(event -> showScreen(Screen.BILLS));
-        statisticsTab.setId("statistics-tab");
-        statisticsTab.setOnAction(event -> showScreen(Screen.STATISTICS));
-        maintenanceTab.setId("maintenance-tab");
-        maintenanceTab.setOnAction(event -> showScreen(Screen.MAINTENANCE));
-        securityTab.setId("security-tab");
-        securityTab.setDisable(!org.example.security.SecuritySchema.enabled());
-        securityTab.setOnAction(event -> showScreen(Screen.SECURITY));
+        replayTab.setOnAction(event -> showScreen(Screen.REPLAY));
 
-        settingsTab.setId("scenario-tab");
-        settingsTab.setOnAction(event -> showScreen(Screen.SETTINGS));
-        navigation.getChildren().addAll(overviewTab, zoneTab, replayTab, gateTab, billingTab, statisticsTab, maintenanceTab, securityTab, settingsTab);
+        operations.setId("operations-menu");
+        operations.getStyleClass().addAll("nav-tab", "operations-menu");
+        var security = operation("Security", "security-tab", Screen.SECURITY);
+        security.setDisable(!org.example.security.SecuritySchema.enabled());
+        operations.getItems().setAll(operation("Bills", "billing-tab", Screen.BILLS),
+                operation("Statistics", "statistics-tab", Screen.STATISTICS),
+                operation("Maintenance", "maintenance-tab", Screen.MAINTENANCE), security,
+                operation("User settings", "scenario-tab", Screen.SETTINGS));
+        navigation.getChildren().addAll(overviewTab, gateTab, replayTab, operations);
         return bar;
+    }
+
+    private MenuItem operation(String label, String id, Screen target) {
+        var item = new MenuItem(label);
+        item.setId(id);
+        item.setOnAction(event -> showScreen(target));
+        return item;
     }
 
     private Node buildFooter() {
@@ -331,12 +341,12 @@ public final class AirportDashboard {
             }
             updateControls();
         });
-        back.setOnAction(event -> {
-            showScreen(Screen.REPLAY);
-            seekBy(-60);
-        });
+        back.setOnAction(event -> seekBy(-60));
+        step.managedProperty().bind(step.visibleProperty());
 
-        var bar = new HBox(10, modeLabel, time, recoveryStatus, stretch(), back, step, play, new Label("Speed"), speeds);
+        var speedControls = new HBox(6, new Label("Speed"), speeds);
+        speedControls.setAlignment(Pos.CENTER_LEFT);
+        var bar = new HBox(8, modeLabel, time, recoveryStatus, stretch(), step, play, speedControls);
         bar.getStyleClass().add("transport");
         bar.setAlignment(Pos.CENTER_LEFT);
         var footer = new VBox(4, issue, bar);
@@ -353,25 +363,29 @@ public final class AirportDashboard {
         departedStyle(exitedTotal);
         rejectedTotal.setId("space-rejected-count");
         departedStyle(rejectedTotal);
-        var movement = new FlowPane(18, 8, movementMetric("Driving to exit", departingNow),
+        var metrics = new FlowPane(16, 4, movementMetric("Driving to exit", departingNow),
                 movementMetric("Waiting at exit", waitingAtExit), movementMetric("Exited this run", exitedTotal),
                 movementMetric("No suitable space", rejectedTotal));
         var openDepartures = new Button("View departures");
+        openDepartures.getStyleClass().add("departure-shortcut");
         openDepartures.setOnAction(event -> {
             gateViews.getSelectionModel().select(1);
             showScreen(Screen.GATE);
         });
+        HBox.setHgrow(metrics, Priority.ALWAYS);
+        metrics.setMinWidth(0);
+        var movement = new HBox(12, metrics, openDepartures);
+        movement.setAlignment(Pos.CENTER_LEFT);
         movement.getStyleClass().add("movement-stats");
-        exitFeed.setId("exit-feed");
         rejectionFeed.setId("space-rejection-feed");
-        var summary = card(sectionTitle("Airport map"), airportMap, legend(), movement,
-                sectionTitle("Recent space rejections"), rejectionFeed, sectionTitle("Exit activity"), exitFeed, openDepartures);
+        var summary = card(sectionTitle("Airport map"), movement, airportMap, legend(),
+                disclosure("Recent space rejections", rejectionFeed));
         securityFeed.setId("security-alert-feed");
-        var sidebar = new VBox(14, sectionCard("Security alerts", securityFeed),
-                sectionCard("Occupancy by category", categories), sectionCard("Notifications", alerts));
-        sidebar.setPrefWidth(330);
-        sidebar.setMinWidth(280);
-        return columns(scroll(summary), scroll(sidebar));
+        var sidebar = new VBox(8, sectionCard("Security alerts", securityFeed),
+                disclosure("Occupancy by category", categories), disclosure("Device and zone notices", alerts));
+        var main = scroll(summary);
+        main.setMinWidth(0);
+        return columns(main, sidebar(sidebar, 300));
     }
 
     private Node buildZone() {
@@ -394,12 +408,18 @@ public final class AirportDashboard {
         spotDetails.setId("spot-details");
         search.setPromptText("Search by spot ID");
         search.setPrefColumnCount(11);
-        search.textProperty().addListener((obs, previous, selected) -> renderZone());
+        search.textProperty().addListener((obs, previous, selected) -> {
+            if (!configuringControls) renderZone();
+        });
         search.setOnAction(event -> filteredSpotIds().stream().findFirst().ifPresent(this::selectSpot));
-        var filters = new HBox(10, new Label("Zone"), zonePicker, new Label("Lane group"), lanePicker, stretch(), search);
+        var zoneFilter = new HBox(6, new Label("Zone"), zonePicker);
+        zoneFilter.setAlignment(Pos.CENTER_LEFT);
+        var laneFilter = new HBox(6, new Label("Lane group"), lanePicker);
+        laneFilter.setAlignment(Pos.CENTER_LEFT);
+        var filters = new FlowPane(10, 6, zoneFilter, laneFilter, search);
         filters.setAlignment(Pos.CENTER_LEFT);
 
-        var laneScroll = scroll(laneCanvas);
+        laneScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         laneScroll.viewportBoundsProperty().addListener((obs, previous, bounds) -> laneCanvas.viewportWidth(bounds.getWidth()));
         VBox.setVgrow(laneScroll, Priority.ALWAYS);
         var main = card(zoneTitle, zoneSummary, laneSummary, filters, laneScroll, legend());
@@ -419,20 +439,17 @@ public final class AirportDashboard {
         closeLaneButton.setOnAction(event -> scheduleLaneClosure());
         laneClosureStatus.setId("lane-closure-status");
         laneClosureStatus.setWrapText(true);
-        var closure = sectionCard("Lane access", new VBox(7, laneClosureStatus,
+        var closure = disclosure("Lane access", new VBox(7, laneClosureStatus,
                 new Label("Reopen at (virtual UTC)"), laneReopens, closeLaneButton));
-        var detail = new VBox(14, closure, sectionCard("Assigned vehicles", vehicleList),
-                card(spotDetails), sectionCard("Departing from zone", zoneExitFeed));
-        detail.setPrefWidth(340);
-        detail.setMinWidth(295);
-        return columns(main, scroll(detail));
+        var detail = new VBox(10, card(spotDetails), disclosure("Assigned vehicles", vehicleList),
+                disclosure("Departing from zone", zoneExitFeed), closure);
+        main.setMinWidth(0);
+        return columns(main, sidebar(detail, 320));
     }
 
     private Node buildReplay() {
         history.setPlaceholder(new Label("No recorded events for this zone at this time"));
         history.setPrefHeight(330);
-        var returnButton = new Button("Return to live");
-        returnButton.setOnAction(event -> showScreen(Screen.OVERVIEW));
         replayZoomButton.setId("replay-zone-lanes");
         replayZoomButton.setOnAction(event -> {
             replayZoom = !replayZoom;
@@ -454,7 +471,7 @@ public final class AirportDashboard {
                 request(Request.REFRESH);
             }
         });
-        var header = new HBox(10, sectionTitle("Historical replay"), replayRuns, stretch(), replayZoomButton, returnButton);
+        var header = new HBox(10, sectionTitle("Historical replay"), replayRuns, stretch(), back, replayZoomButton);
         header.setAlignment(Pos.CENTER_LEFT);
         scrubber.setBlockIncrement(60);
         scrubber.valueProperty().addListener((obs, previous, value) -> {
@@ -484,16 +501,24 @@ public final class AirportDashboard {
             }
         }
         screen = next;
+        var selectedTab = switch (next) {
+            case OVERVIEW, ZONE -> overviewTab;
+            case REPLAY -> replayTab;
+            case GATE -> gateTab;
+            default -> null;
+        };
+        navigationTabs.selectToggle(selectedTab);
+        operations.pseudoClassStateChanged(CURRENT, selectedTab == null);
         switch (next) {
-            case OVERVIEW -> { overviewTab.setSelected(true); page.setCenter(overview); }
-            case ZONE -> { zoneTab.setSelected(true); page.setCenter(zone); }
-            case REPLAY -> { replayTab.setSelected(true); page.setCenter(replay); }
-            case GATE -> { gateTab.setSelected(true); page.setCenter(gateViews); }
-            case BILLS -> { billingTab.setSelected(true); page.setCenter(billingPanel); }
-            case STATISTICS -> { statisticsTab.setSelected(true); page.setCenter(statisticsPanel); statisticsPanel.onShown(); }
-            case MAINTENANCE -> { maintenanceTab.setSelected(true); page.setCenter(maintenancePanel); maintenancePanel.refresh(); }
-            case SECURITY -> { securityTab.setSelected(true); page.setCenter(securityPanel); securityPanel.refresh(); }
-            case SETTINGS -> { settingsTab.setSelected(true); page.setCenter(scenarioPanel); }
+            case OVERVIEW -> page.setCenter(overview);
+            case ZONE -> page.setCenter(zone);
+            case REPLAY -> page.setCenter(replay);
+            case GATE -> page.setCenter(gateViews);
+            case BILLS -> page.setCenter(billingPanel);
+            case STATISTICS -> { page.setCenter(statisticsPanel); statisticsPanel.onShown(); }
+            case MAINTENANCE -> { page.setCenter(maintenancePanel); maintenancePanel.refresh(); }
+            case SECURITY -> { page.setCenter(securityPanel); securityPanel.refresh(); }
+            case SETTINGS -> page.setCenter(scenarioPanel);
         }
         if (modeChange || next == Screen.BILLS || next == Screen.GATE || next == Screen.SETTINGS) {
             request(Request.REFRESH);
@@ -502,6 +527,11 @@ public final class AirportDashboard {
     }
 
     private void openZone(String zoneId) {
+        selectZone(zoneId);
+        showScreen(Screen.ZONE);
+    }
+
+    private void selectZone(String zoneId) {
         if (!Objects.equals(zoneId, selectedZone) || !Objects.equals(zoneId, zonePicker.getValue())
                 || lanePicker.getItems().isEmpty()) {
             selectedZone = zoneId;
@@ -509,7 +539,37 @@ public final class AirportDashboard {
             search.clear();
             configureLanes();
         }
-        showScreen(Screen.ZONE);
+    }
+
+    private void openSpot(String spotId) {
+        for (var region : airport.zones().values()) {
+            if (!region.spotIds().contains(spotId)) continue;
+            selectZone(region.zoneId());
+            var lane = lanePicker.getItems().stream().filter(group -> group.lanes().size() == 1
+                    && group.lanes().getFirst().spotIds().contains(spotId)).findFirst();
+            configuringControls = true;
+            try {
+                search.clear();
+                lane.ifPresent(lanePicker.getSelectionModel()::select);
+                selectedSpot = spotId;
+            } finally {
+                configuringControls = false;
+            }
+            showScreen(Screen.ZONE);
+            Platform.runLater(() -> {
+                if (screen != Screen.ZONE || !spotId.equals(selectedSpot)) return;
+                page.applyCss();
+                page.layout();
+                double height = laneScroll.getViewportBounds().getHeight();
+                double scrollable = laneCanvas.getHeight() - height;
+                var bounds = laneCanvas.spotBounds(spotId);
+                if (bounds != null && scrollable > 0) {
+                    double top = bounds.getMinY() - (height - bounds.getHeight()) / 2;
+                    laneScroll.setVvalue(Math.clamp(top / scrollable, 0, 1));
+                }
+            });
+            return;
+        }
     }
 
     private void configureLanes() {
@@ -680,7 +740,7 @@ public final class AirportDashboard {
     private void saveScenario(ScenarioSettings settings, boolean newRun) {
         playing = false;
         worker.execute(() -> {
-            String status;
+            String failure = null;
             try {
                 closePlayback();
                 repository.saveScenarioDraft(airport, settings);
@@ -689,17 +749,21 @@ public final class AirportDashboard {
                         // Opening freezes settings and creates the initial plan without advancing time.
                     }
                 }
-                status = newRun ? "New run is ready. Open Gate or press Play." : "Settings saved for the next run.";
             } catch (Exception error) {
-                status = error.getMessage() == null ? error.toString() : error.getMessage();
+                failure = error.getMessage() == null ? error.toString() : error.getMessage();
             }
-            String message = status;
+            String errorMessage = failure;
             Platform.runLater(() -> {
                 if (!closed) {
-                    scenarioPanel.ready(message);
-                    if (newRun && message.equals("New run is ready. Open Gate or press Play.")) {
+                    scenarioPanel.ready(errorMessage != null ? errorMessage
+                            : newRun ? "New run started." : "Settings saved for the next run.");
+                    if (newRun && errorMessage == null) {
                         recoveryStatus.setText("New run");
                         recoveryStatusInitialized = true;
+                        showScreen(Screen.OVERVIEW);
+                        simulationClock.reset();
+                        playing = true;
+                        updateControls();
                     }
                     request(Request.REFRESH);
                 }
@@ -743,8 +807,11 @@ public final class AirportDashboard {
         var total = occupancy(airport.spots().keySet());
         overall.setText(total.percent() + "%");
         overallProgress.setProgress(total.ratio());
-        overviewCounts.setText(String.format("%,d / %,d parked  ·  %,d arriving  ·  %,d booked", total.parked(),
-                total.capacity(), total.reserved(), total.booked()));
+        overviewCounts.setText(String.format("%,d / %,d parked", total.parked(), total.capacity()));
+        String occupancyDetails = String.format("%,d arriving · %,d booked · %,d unavailable",
+                total.reserved(), total.booked(), total.unavailable());
+        occupancyTooltip.setText(occupancyDetails);
+        overall.setAccessibleHelp(occupancyDetails);
         if (screen == Screen.OVERVIEW) {
             renderOverview(zones);
         } else if (screen == Screen.ZONE) {
@@ -763,7 +830,6 @@ public final class AirportDashboard {
         departingNow.setText(String.format("%,d", flow.enRoute().size()));
         exitedTotal.setText(String.format("%,d", flow.exited()));
         waitingAtExit.setText(String.format("%,d", flow.waiting().size()));
-        updateExitFeed(exitFeed, flow.enRoute(), flow.waiting(), flow.recent());
         renderSpaceRejections(view.rejectionFlow());
         var grouped = new EnumMap<Category, List<String>>(Category.class);
         for (ParkingSpot spot : airport.spots().values()) {
@@ -809,49 +875,71 @@ public final class AirportDashboard {
     }
 
     private void renderSecurity() {
+        var cases = securityUpdates.stream().map(CaseAlert::from).distinct().toList();
+        var violations = view.security().notices().stream().map(SimulationView.SecurityNotice::violation).distinct().toList();
+        // Keep the controls in place while the clock refreshes, so hovering and keyboard focus stay stable.
+        if (cases.equals(shownCases) && violations.equals(shownViolations)) return;
+        shownCases = cases;
+        shownViolations = violations;
         securityFeed.getChildren().clear();
-        for (var region : airport.zones().values()) {
-            var count = occupancy(region.spotIds());
-            if (count.atLeast(airport.settings().occupancyWarningPercent())) {
-                boolean restricted = count.atLeast(
-                        airport.settings().allocationStopPercent());
-                var warning = new Label(
-                        "Zone " + region.zoneId()
-                                + " - " + count.pressurePercent() + "% load\n"
-                                + (restricted
-                                ? "Access suspended. Redirect vehicles."
-                                : "Occupancy warning. Security staff on standby.")
-                );
-
-                warning.setWrapText(true);
-                warning.getStyleClass().add(
-                        restricted ? "alert-restricted" : "alert-warning");
-
-                securityFeed.getChildren().add(warning);
+        for (var violation : violations) {
+            boolean wrongParking = violation.type() == ParkingViolation.UNAUTHORIZED_PARKING;
+            String spot = violation.observedSpot() != null ? violation.observedSpot() : violation.assignedSpot();
+            String title = violation.type().label() + " · " + violation.plate();
+            String details = (spot == null ? "" : "Reported bay: " + spot + "\n")
+                    + (violation.assignedSpot() == null ? "" : "Assigned bay: " + violation.assignedSpot() + "\n")
+                    + (wrongParking ? "Potential fine at detection: " : "Recorded fine: ") + penaltyText(violation)
+                    + "\n" + CLOCK.format(Instant.ofEpochSecond(violation.detectedAt()));
+            String style = wrongParking ? "alert-restricted" : "alert-warning";
+            if (spot != null && airport.spots().containsKey(spot)) {
+                securityFeed.getChildren().add(alertLink(title, details, style, () -> openSpot(spot)));
+            } else {
+                var label = new Label(title);
+                label.setWrapText(true);
+                label.getStyleClass().add(style);
+                attachDetails(label, details);
+                securityFeed.getChildren().add(label);
             }
         }
-        for (var notice : securityUpdates.stream().map(CaseAlert::from).distinct().toList()) {
-            var open = new Button("Case #" + notice.caseId() + " · " + notice.type().replace('_', ' ') + " · " + notice.state());
-            open.setWrapText(true); open.setMaxWidth(Double.MAX_VALUE); open.setOnAction(event -> { securityPanel.openCase(notice.caseId()); showScreen(Screen.SECURITY); });
-            var detail = new Label(notice.spot() + " · " + notice.actor() + "\n" + notice.message() + "\n" + CLOCK.format(Instant.ofEpochSecond(notice.at())));
-            detail.setWrapText(true); detail.getStyleClass().add("muted"); securityFeed.getChildren().add(new VBox(3, open, detail));
-        }
-        for (var violation : view.security().notices().stream().map(notice -> notice.violation()).distinct().toList()) {
-            var label = new Label(violation.type().label() + "  ·  " + violation.plate());
-            label.setWrapText(true);
-            label.getStyleClass().add(violation.type() == ParkingViolation.UNAUTHORIZED_PARKING
-                    ? "alert-restricted" : "alert-warning");
-            String bay = violation.observedSpot() != null && !violation.observedSpot().equals(violation.assignedSpot())
-                    ? violation.observedSpot() + " (assigned " + violation.assignedSpot() + ")" : violation.assignedSpot();
-            var detail = new Label(bay + "  ·  " + penaltyText(violation) + "\n"
-                    + CLOCK.format(Instant.ofEpochSecond(violation.detectedAt())));
-            detail.setWrapText(true);
-            detail.getStyleClass().add("muted");
-            securityFeed.getChildren().add(new VBox(3, label, detail));
+        for (var notice : cases) {
+            if (notice.type().equals(org.example.security.SecurityOperations.ZONE_OCCUPANCY_WARNING)) {
+                securityFeed.getChildren().add(alertLink("Zone " + notice.spot() + " · Occupancy warning",
+                        notice.message() + "\n" + CLOCK.format(Instant.ofEpochSecond(notice.at())),
+                        "alert-warning", () -> openZone(notice.spot())));
+                continue;
+            }
+            String title = "Case #" + notice.caseId() + " · " + notice.type().replace('_', ' ') + " · " + notice.state();
+            String details = notice.spot() + " · " + notice.actor() + "\n" + notice.message()
+                    + "\n" + CLOCK.format(Instant.ofEpochSecond(notice.at()));
+            securityFeed.getChildren().add(alertLink(title, details, "case-alert", () -> {
+                securityPanel.openCase(notice.caseId());
+                showScreen(Screen.SECURITY);
+            }));
         }
         if (securityFeed.getChildren().isEmpty()) {
             securityFeed.getChildren().add(new Label("No security alerts yet"));
         }
+    }
+
+    private static Button alertLink(String title, String details, String style, Runnable open) {
+        var button = new Button(title);
+        button.setWrapText(true);
+        button.setAlignment(Pos.CENTER_LEFT);
+        button.setMaxWidth(Double.MAX_VALUE);
+        button.getStyleClass().addAll("alert-link", style);
+        attachDetails(button, details);
+        button.setOnAction(event -> open.run());
+        return button;
+    }
+
+    private static void attachDetails(Control control, String details) {
+        var tooltip = new Tooltip(details);
+        tooltip.setShowDelay(Duration.millis(250));
+        tooltip.setShowDuration(Duration.seconds(15));
+        tooltip.setWrapText(true);
+        tooltip.setMaxWidth(360);
+        control.setTooltip(tooltip);
+        control.setAccessibleHelp(details);
     }
 
     private static String penaltyText(SimulationView.Violation violation) {
@@ -1051,7 +1139,8 @@ public final class AirportDashboard {
                 .append("\nCategory: ").append(Category.of(bay).label);
         var a = assignmentAt(id);
         if (a != null) text.append("\nPlate: ").append(a.plate()).append("\nUser: ").append(a.userId())
-                .append(" · ").append(a.category()).append("\nFlight: ").append(a.flight()).append(" · ").append(a.terminal())
+                .append(" · ").append(a.category()).append("\nDestination: ").append(a.terminal())
+                .append(a.flight() == null ? "" : " · " + a.flight())
                 .append("\nSubscription: ").append(a.subscription() == null ? "—" : a.subscription());
         var v = view.security().activeSpots().get(id);
         if (v != null) text.append("\nViolation: ").append(v.type().label()).append("\nObserved plate: ").append(v.plate())
@@ -1083,7 +1172,8 @@ public final class AirportDashboard {
             spotDetails.getChildren().addAll(detailLine("Violation", violation.type().label()),
                     detailLine("Observed plate", violation.plate()),
                     detailLine("Assigned bay", violation.assignedSpot()),
-                    detailLine("Penalty", penaltyText(violation)));
+                    detailLine(violation.type() == ParkingViolation.UNAUTHORIZED_PARKING ? "Potential fine" : "Penalty",
+                            penaltyText(violation)));
         }
         var booking = view.bookings().get(selectedSpot);
         if (booking != null) {
@@ -1098,10 +1188,13 @@ public final class AirportDashboard {
         spotDetails.getChildren().addAll(
                 detailLine("Vehicle", assignment.plate() + (assignment.electric() ? " · EV" : "")),
                 detailLine("User", assignment.userId() + " · " + assignment.category().replace('_', ' ')),
-                detailLine("Flight", assignment.flight() + " · " + assignment.terminal() + " · " + assignment.direction()),
-                detailLine("Flight time", CLOCK.format(Instant.ofEpochSecond(assignment.flightAt()))),
+                detailLine("Destination", assignment.terminal()),
                 detailLine("Subscription", assignment.subscription() == null ? "—" : assignment.subscription()
                         + (assignment.subscriptionValid() ? " · Valid" : " · Ineligible")));
+        if (assignment.flight() != null) {
+            spotDetails.getChildren().addAll(detailLine("Flight", assignment.flight() + " · " + assignment.direction()),
+                    detailLine("Flight time", CLOCK.format(Instant.ofEpochSecond(assignment.flightAt()))));
+        }
         if (assignment.parkedOrDueAt() != null) {
             spotDetails.getChildren().add(detailLine(assignment.status() == SpotStatus.PENDING ? "ETA at bay" : "Parked at",
                     CLOCK.format(Instant.ofEpochSecond(assignment.parkedOrDueAt()))));
@@ -1156,6 +1249,7 @@ public final class AirportDashboard {
         play.setText(playing ? "Pause" : "Play");
         play.setDisable(replaying && (view.liveAt() == null || view.startAt().equals(view.liveAt()))
                 || !replaying && view.liveAt() != null && !view.pendingEvents());
+        step.setVisible(!playing);
         step.setDisable(replaying && view.liveAt() == null || !replaying && view.liveAt() != null && !view.pendingEvents());
         back.setDisable(view.liveAt() == null);
     }
@@ -1268,7 +1362,15 @@ public final class AirportDashboard {
     private static Node movementMetric(String title, Label count) {
         var label = new Label(title);
         label.getStyleClass().add("caption");
-        return new VBox(3, label, count);
+        return new VBox(1, label, count);
+    }
+
+    private static TitledPane disclosure(String label, Node content) {
+        var pane = new TitledPane(label, content);
+        pane.setAnimated(false);
+        pane.setExpanded(false);
+        pane.getStyleClass().add("dashboard-disclosure");
+        return pane;
     }
 
     private static VBox sectionCard(String name, Node content) {
@@ -1279,7 +1381,7 @@ public final class AirportDashboard {
     }
 
     private static VBox card(Node... nodes) {
-        var result = new VBox(12, nodes);
+        var result = new VBox(9, nodes);
         result.getStyleClass().add("card");
         return result;
     }
@@ -1291,10 +1393,19 @@ public final class AirportDashboard {
         return result;
     }
 
+    private static ScrollPane sidebar(VBox content, double width) {
+        content.setMinWidth(0);
+        var result = scroll(content);
+        result.setPrefWidth(width);
+        result.setMinWidth(280);
+        result.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        return result;
+    }
+
     private static HBox columns(Node main, Node sidebar) {
-        var result = new HBox(14, main, sidebar);
+        var result = new HBox(12, main, sidebar);
         HBox.setHgrow(main, Priority.ALWAYS);
-        result.setPadding(new Insets(16, 20, 16, 20));
+        result.setPadding(new Insets(12, 16, 12, 16));
         return result;
     }
 
@@ -1305,8 +1416,7 @@ public final class AirportDashboard {
     }
 
     private static Node legend() {
-        var bar = new FlowPane(14, 7);
-        bar.setPadding(new Insets(6, 0, 0, 0));
+        var bar = new FlowPane(10, 5);
         bar.getChildren().addAll(key("Free", "free"), key("Booked", "booked"), key("En route", "reserved"), key("Parked", "parked"),
                 key("Unavailable", "unavailable"), key("Unauthorized", "unauthorized"), key("Overtime", "overtime"),
                 new Label("Lane traffic  ·  Green low  /  Amber moderate  /  Red high"));

@@ -188,3 +188,36 @@ CREATE TABLE IF NOT EXISTS parking_simulation.sim_lane_closure (
     CHECK (reopens_at > closed_at),
     FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_zone_pressure (
+    run_id BIGINT NOT NULL,
+    zone_id VARCHAR(191) NOT NULL,
+    warning_active BOOLEAN NOT NULL,
+    PRIMARY KEY (run_id, zone_id),
+    FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_zone_notice (
+    notice_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    run_id BIGINT NOT NULL,
+    zone_id VARCHAR(191) NOT NULL,
+    detected_at BIGINT NOT NULL,
+    recipient VARCHAR(24) NOT NULL,
+    occupied_or_committed INT NOT NULL,
+    capacity INT NOT NULL,
+    INDEX recipient_history (run_id, recipient, notice_id),
+    FOREIGN KEY (run_id) REFERENCES parking_simulation.sim_run(run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS parking_simulation.sim_entry_gate (
+    session_id BIGINT PRIMARY KEY,
+    gate_id VARCHAR(40) NOT NULL,
+    observed_plate VARCHAR(24) NOT NULL,
+    crossed_at BIGINT NULL,
+    departure_flight VARCHAR(16) NULL,
+    arrival_flight VARCHAR(16) NULL,
+    destination_terminal VARCHAR(191) NULL,
+    airline_code VARCHAR(8) NULL,
+    supplied_subscription VARCHAR(32) NULL,
+    FOREIGN KEY (session_id) REFERENCES parking_simulation.sim_session(session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

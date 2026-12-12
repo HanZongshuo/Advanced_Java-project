@@ -43,7 +43,8 @@ final class SpotAllocator {
             String bookedSpot, Set<String> closedLanes,boolean accessibleAuthorized) {
         if (isClosed(bookedSpot, closedLanes)) bookedSpot = null;
         Recommendation best = null;
-        boolean urgent = request.flight().departure() && request.flight().scheduledAt() - time <= 3_600;
+        boolean urgent = request.flight().departure() && request.flight().scheduledAt() >= time
+                && request.flight().scheduledAt() - time <= 3_600;
 
         for (var zone : airport.zones().values()) {
             List<ParkingLane> lanes = lanesByZone.getOrDefault(zone.zoneId(), List.of());
@@ -70,8 +71,6 @@ final class SpotAllocator {
             if (capacity == 0) {
                 continue;
             }
-            double occupancyRate = (parked + arriving + held)
-                    / (double) capacity;
             if (100L * (parked + arriving + held) >= (long) capacity * airport.settings().allocationStopPercent()
                     || (bookedSpot != null && !zone.spotIds().contains(bookedSpot))) {
                 continue;
@@ -100,10 +99,7 @@ final class SpotAllocator {
                         continue;
                     }
                     double proximity = 1.0 / (1 + distance.getAsInt() / 300.0);
-                    double distancePreference = urgent
-                            ? proximity
-                            : (1 - occupancyRate) * proximity
-                            + occupancyRate * (1 - proximity);
+                    double distancePreference = urgent ? proximity : 1.0 - proximity;
                     double fit = spacePreference(request, spot);
                     double score = urgent
                             ? 0.65 * distancePreference
@@ -113,6 +109,7 @@ final class SpotAllocator {
                             + 0.30 * lessCongested
                             + 0.15 * fit;
 
+                    if (!urgent && !zone.terminalIds().contains(request.flight().terminalId())) score -= 0.55;
                     score -= trafficDelay / 1200.0;
                     if (best == null || score > best.score()
                             || (score == best.score() && spotId.compareTo(best.spotId()) < 0)) {

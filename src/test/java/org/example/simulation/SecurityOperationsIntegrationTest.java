@@ -48,6 +48,8 @@ public final class SecurityOperationsIntegrationTest {
         test("forced JVM halt before commit rolls back source incident and security case",()->crash(false));
         test("forced JVM halt after commit preserves one source incident and security case",()->crash(true));
         test("airport/layout isolation, restart persistence and fresh-run separation",SecurityOperationsIntegrationTest::scope);
+        test("evasion clears the bay and case source without waiving the fine",SecurityOperationsIntegrationTest::evadedParking);
+        test("zone crossing warns both roles once and rearms below the threshold",SecurityOperationsIntegrationTest::zoneWarning);
         System.out.println("PASS security operations: "+scenarios+" scenarios / "+checks+" assertions");
     }
     @FunctionalInterface private interface Test{void run()throws Exception;}
@@ -116,12 +118,18 @@ public final class SecurityOperationsIntegrationTest {
         c=feedback(c,Outcome.NOT_FOUND);action(c,CENTER,Action.CLOSE,null,null,"Reviewed unsuccessful location search");
         check(get(c.id()).state()==State.CLOSED&&service.detail(run(),c.id()).history().stream().filter(e->e.type().equals("FEEDBACK")).count()==2,"both support and final feedback retained");
     }
-    private static Vehicle wrongVehicle()throws Exception{
+    private static Vehicle wrongVehicle() throws Exception {
+        return wrongVehicle(false);
+    }
+
+    private static Vehicle wrongVehicle(boolean evade) throws Exception {
         long run=run(),at=now(),arrival;
         try(var c=connect()){
             ScenarioSettings settings=ScenarioStore.frozen(c,prepared.airport(),run);long seed=number("SELECT seed FROM parking_simulation.sim_run WHERE run_id=?",run);
             if(settings.wrongParking()==0)throw new AssertionError("Wrong-parking fixture needs a nonzero scenario probability");
-            do{arrival=++arrivalCounter;}while(!settings.occurs(seed,arrival,23,settings.wrongParking()));
+            do { arrival = ++arrivalCounter; }
+            while (!settings.occurs(seed, arrival, 23, settings.wrongParking())
+                    || (Math.floorMod(seed ^ (arrival * 0x9E3779B97F4A7C15L), 5L) == 0) != evade);
             String spot=text("""
                     SELECT p.spot_id FROM mia_parking_spot p JOIN mia_spot_distance d ON d.spot_id=p.spot_id AND d.terminal_id='T1'
                     WHERE p.status='AVAILABLE' AND p.spot_type='GENERAL' AND p.vehicle_type='CAR' AND NOT p.is_accessible AND NOT p.charging_available
@@ -159,6 +167,74 @@ public final class SecurityOperationsIntegrationTest {
         try(var p=prepared.repository().openPlayback(prepared.airport())){}
         check(number("SELECT COUNT(*) FROM parking_simulation.security_case WHERE source_violation_id=?",violation)==1,"reopening simulator does not duplicate a source case");
     }
+    private static void evadedParking() throws Exception {
+        Vehicle vehicle = wrongVehicle(true);
+        advance(1);
+        long caseId = number("""
+                SELECT k.case_id FROM parking_simulation.security_case k
+                JOIN parking_simulation.sim_violation v ON v.violation_id=k.source_violation_id
+                WHERE v.run_id=? AND v.arrival_number=? AND v.violation_type='UNAUTHORIZED_PARKING'
+                """, run(), vehicle.arrival());
+        String observed = get(caseId).spot();
+        advance(ParkingEnforcement.RELOCATION_SECONDS);
+        var view = prepared.repository().readSimulationView("MIA", null);
+        check(!view.security().activeSpots().containsKey(observed)
+                && view.states().get(observed) == org.example.model.ParkingSpot.SpotStatus.AVAILABLE,
+                "physical departure clears the red bay");
+        check(get(caseId).sourceResolvedAt() != null, "case records physical clearance");
+        var settlement = new org.example.settlement.SettlementService(prepared.repository()::openConnection, "MIA",
+                org.example.settlement.PaymentGateway.simulated());
+        check(settlement.quote(vehicle.id()).fines().compareTo(new java.math.BigDecimal("1000.00")) == 0,
+                "exit still collects the evasion fine");
+    }
+
+    private static void zoneWarning() throws Exception {
+        try (var playback = prepared.repository().openPlayback(prepared.airport(), true)) { }
+        long run = run(), at = now();
+        var zone = prepared.airport().zones().get("A");
+        try (var c = connect()) {
+            c.setAutoCommit(false);
+            var holds = Reservations.active(c, run, at);
+            var eligible = zone.spotIds().stream().filter(id -> !holds.containsKey(id)).toList();
+            int capacity = zone.spotIds().size();
+            int threshold = prepared.airport().settings().occupancyWarningPercent();
+            int before = Math.ceilDiv(capacity * threshold, 100) - 1 - (capacity - eligible.size());
+            try (var state = c.prepareStatement("UPDATE mia_parking_spot SET status=? WHERE spot_id=?")) {
+                for (var spot : zone.spotIds()) {
+                    state.setString(1, "AVAILABLE"); state.setString(2, spot); state.addBatch();
+                }
+                state.executeBatch();
+                for (var spot : eligible.subList(0, before)) {
+                    state.setString(1, "OCCUPIED"); state.setString(2, spot); state.addBatch();
+                }
+                state.executeBatch();
+                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                check(zoneNoticeCount(c, run) == 0, "below threshold does not notify");
+                state.setString(1, "OCCUPIED"); state.setString(2, eligible.get(before)); state.executeUpdate();
+                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                check(zoneNoticeCount(c, run) == 2, "first crossing notifies both recipients once");
+                state.setString(1, "AVAILABLE"); state.executeUpdate();
+                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                state.setString(1, "OCCUPIED"); state.executeUpdate();
+                ZoneOccupancyAlerts.update(c, run, at, threshold);
+                check(zoneNoticeCount(c, run) == 4, "falling below the threshold rearms the warning");
+            } finally {
+                c.rollback();
+            }
+        }
+    }
+
+    private static long zoneNoticeCount(Connection c, long run) throws SQLException {
+        try (var q = c.prepareStatement("""
+                SELECT COUNT(*) FROM parking_simulation.sim_zone_notice
+                WHERE run_id=? AND zone_id='A' AND recipient IN ('CONTROL_CENTER','MOBILE_SECURITY')
+                """)) {
+            q.setLong(1, run);
+            try (var rows = q.executeQuery()) { rows.next(); return rows.getLong(1); }
+        }
+    }
+
     private static void association()throws Exception{
         String user="S-"+PREFIX+"-"+(++sequence);long id;
         try(var c=connect()){id=MiaIntegrationFixture.sample(c,prepared.airport(),user,user,UserType.OCCASIONAL,600,false,sequence);}

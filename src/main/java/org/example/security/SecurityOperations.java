@@ -10,6 +10,7 @@ import java.util.List;
 
 public final class SecurityOperations {
     private SecurityOperations() { }
+    public static final String ZONE_OCCUPANCY_WARNING = "ZONE_OCCUPANCY_WARNING";
     public enum Role { CONTROL_CENTER, MOBILE_SECURITY, SYSTEM }
     public record Actor(Role role, String id) { @Override public String toString() { return id + " · " + role.name().replace('_',' '); } }
     public static final Actor CENTER = new Actor(Role.CONTROL_CENTER, "CC-01");

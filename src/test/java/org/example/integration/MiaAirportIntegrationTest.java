@@ -43,8 +43,43 @@ public final class MiaAirportIntegrationTest {
         test("source update failure rolls back gate passage and checkpoint; reopen retries safely", MiaAirportIntegrationTest::rollback);
         test("payment concurrent with airport event converges to one charge and one passage", MiaAirportIntegrationTest::concurrent);
         test("saved departure without an invoice receives one at exit", MiaAirportIntegrationTest::savedDeparture);
+        test("observed exit gate is logged only after successful opening", MiaAirportIntegrationTest::gateDriver);
         System.out.println("PASS MIA airport integration: " + scenarios + " scenarios / " + assertions + " assertions");
     }
+    private static void gateDriver() throws Exception {
+        Fixture fixture = fixture(UserType.PROFESSIONAL_TRANSPORT_OPERATOR, 7200, true);
+        var allowOpen = new java.util.concurrent.atomic.AtomicBoolean();
+        var exitGate = new org.example.device.ExitGate() {
+            @Override public Reading capture(Reading expected) {
+                return expected.plate().equals(fixture.user()) ? new Reading("TEST-WEST", expected.plate()) : expected;
+            }
+            @Override public void open(String gateId) { }
+            @Override public void close(String gateId) { }
+            @Override public boolean isOpen(String gateId) {
+                return !gateId.equals("TEST-WEST") || allowOpen.get();
+            }
+        };
+        String url = System.getenv("SETTLEMENT_TEST_URL").replace("/?", "/mia_parking?");
+        var repository = new org.example.persistence.MysqlAirportRepository(url, "root", "",
+                () -> new org.example.simulation.SimulationRunner(new org.example.device.SimulatedEntryGate(),
+                        new org.example.device.SimulatedParkingSpotDevice(), exitGate));
+        try (var playback = repository.openPlayback(prepared.airport())) {
+            try {
+                playback.advance(1);
+                throw new AssertionError("Expected a gate opening failure");
+            } catch (java.sql.SQLException expected) {
+                check(expected.getMessage().contains("Exit gate did not open"), "failure came from the gate driver");
+            }
+        }
+        check(count("settlement_exit", fixture.id()) == 0 && state(fixture.id()).equals("LEFT_SPOT"),
+                "failed gate cannot record a physical passage");
+        allowOpen.set(true);
+        try (var playback = repository.openPlayback(prepared.airport())) { playback.advance(1); }
+        var exit = departure(exitFlow(null).recent(), fixture);
+        check(exit.gate().equals("TEST-WEST") && count("settlement_exit", fixture.id()) == 1,
+                "retry records passage once at the gate reported by the device");
+    }
+
     private static void savedDeparture() throws Exception {
         Fixture f = fixture(UserType.OCCASIONAL, 7200, false);
         try (var c = prepared.repository().openConnection();

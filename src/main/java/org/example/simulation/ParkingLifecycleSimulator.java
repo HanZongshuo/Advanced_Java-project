@@ -13,11 +13,14 @@ import org.example.model.ParkingSpot.SpotStatus;
 import org.example.model.ParkingViolation;
 import org.example.simulation.SimulationRunner.EventType;
 import org.example.device.ParkingSpotDevice;
+import org.example.device.ExitGate;
+import org.example.device.SimulatedExitGate;
 import org.example.device.SimulatedParkingSpotDevice;
 
 final class ParkingLifecycleSimulator {
     private final BillingService billing;
     private final ParkingSpotDevice spotDevice;
+    private final ExitGate exitGate;
     private final ScenarioSettings settings;
     private final org.example.model.AirportConfiguration airport;
 
@@ -36,19 +39,20 @@ final class ParkingLifecycleSimulator {
             org.example.model.AirportConfiguration airport) {
 
         this(billing, settings, airport,
-                new SimulatedParkingSpotDevice());
+                new SimulatedParkingSpotDevice(), new SimulatedExitGate());
     }
 
     ParkingLifecycleSimulator(
             BillingService billing,
             ScenarioSettings settings,
             org.example.model.AirportConfiguration airport,
-            ParkingSpotDevice spotDevice) {
+            ParkingSpotDevice spotDevice, ExitGate exitGate) {
 
         this.billing = billing;
         this.settings = settings;
         this.airport = airport;
         this.spotDevice = spotDevice;
+        this.exitGate = exitGate;
     }
 
     boolean process(Connection connection, SimulationRunner.Run run, SimulationRunner.Event event) throws SQLException {
@@ -76,7 +80,7 @@ final class ParkingLifecycleSimulator {
                 boolean evades = Math.floorMod(run.seed() ^ (number * 0x9E3779B97F4A7C15L), 5L) == 0;
                 if (evades) {
                     var departure = spotDevice.detectDeparture(wrongSpot, session.plate());
-                    if (departure.occupied()) throw new SQLException("Wrong parking spot remains occupied");
+                    confirmDeparture(departure, wrongSpot, session.plate());
                     requireSpotTransition(connection, run.id(), wrongSpot, SpotStatus.UNAUTHORIZED, SpotStatus.AVAILABLE);
                     if (!wrongSpot.equals(session.spotId())) {
                         requireSpotTransition(connection, run.id(), session.spotId(), SpotStatus.PENDING, SpotStatus.AVAILABLE);
@@ -106,9 +110,7 @@ final class ParkingLifecycleSimulator {
             case LEAVE_SPOT -> {
                 var observation = spotDevice.detectDeparture(
                         session.spotId(), session.plate());
-                if (observation.occupied()) {
-                    throw new SQLException("Vehicle has not left the parking spot");
-                }
+                confirmDeparture(observation, session.spotId(), session.plate());
                 update(connection, """
                         UPDATE parking_simulation.sim_session SET state = 'LEFT_SPOT', left_spot_at = ?,
                             billable_seconds = ? - parked_at
@@ -126,7 +128,9 @@ final class ParkingLifecycleSimulator {
                     // A run saved before billing was installed may still have vehicles on their way to the exit.
                     billing.issue(connection, session.id(), at);
                     if (!org.example.settlement.AirportExitIntegration.attempt(connection, airport(connection, run.id()),
-                            run.id(), at, session.id(), session.plate())) {
+                            run.id(), at, session.id(),
+                            new ExitGate.Reading(Math.floorMod(number, 2) == 0 ? "EXIT-2" : "EXIT-1", session.plate()),
+                            exitGate)) {
                         SimulationRunner.retryExit(connection, event);
                         return false;
                     }
@@ -145,6 +149,13 @@ final class ParkingLifecycleSimulator {
             case ARRIVAL -> throw new IllegalArgumentException("Arrival is not a parking lifecycle event");
         }
         return true;
+    }
+
+    private static void confirmDeparture(ParkingSpotDevice.Observation observation, String spot, String plate)
+            throws SQLException {
+        if (observation.occupied() || !spot.equals(observation.spotId()) || !plate.equals(observation.plate())) {
+            throw new SQLException("Departure has not been confirmed for the vehicle and parking spot");
+        }
     }
 
     private void scheduleExit(Connection connection, SimulationRunner.Run run,

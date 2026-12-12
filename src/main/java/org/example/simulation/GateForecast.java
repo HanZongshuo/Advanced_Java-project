@@ -6,6 +6,7 @@
  */
 package org.example.simulation;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -37,9 +38,9 @@ public final class GateForecast {
     }
 
     public Snapshot read(Connection connection, int minutes) throws SQLException {
-        long runId, clock;
+        long runId, clock, seed;
         try (var query = connection.prepareStatement("""
-                SELECT run_id, virtual_at FROM parking_simulation.sim_run
+                SELECT run_id, virtual_at, seed FROM parking_simulation.sim_run
                 WHERE layout_database = DATABASE() AND airport_id = ? ORDER BY run_id DESC LIMIT 1
                 """)) {
             query.setString(1, airport.airportId());
@@ -49,6 +50,7 @@ public final class GateForecast {
                 }
                 runId = rows.getLong(1);
                 clock = rows.getLong(2);
+                seed = rows.getLong(3);
             }
         } catch (SQLException error) {
             if ("42S02".equals(error.getSQLState())) {
@@ -68,8 +70,15 @@ public final class GateForecast {
         if (queue.isEmpty()) {
             return snapshot(clock, journeys);
         }
+        ScenarioSettings settings;
+        try {
+            settings = ScenarioStore.frozen(connection, airport, runId);
+        } catch (IOException error) {
+            throw new SQLException("Could not read the scenario for the Gate forecast", error);
+        }
+        if (settings == null) settings = ScenarioSettings.defaults(airport);
         if (cachedRun != runId) {
-            arrivals = new ArrivalSimulator(connection, runId, airport, ScenarioSettings.defaults(airport));
+            arrivals = new ArrivalSimulator(connection, runId, airport, settings);
             cachedRun = runId;
         }
         var holds = readHolds(connection, runId, clock);
@@ -86,6 +95,7 @@ public final class GateForecast {
                 states.put(rows.getString(1), SpotStatus.valueOf(rows.getString(2)));
             }
         }
+        double currentOccupancy = SimulationRunner.travelOccupancy(connection);
         holds.keySet().forEach(spot -> states.replace(spot, SpotStatus.AVAILABLE, SpotStatus.BOOKED));
         var allocator = new SpotAllocator(airport);
         var closures = LaneClosures.active(connection, runId, clock);
@@ -106,7 +116,13 @@ public final class GateForecast {
             long estimate = Math.max(clock, approach.at());
             var planned = ArrivalPlan.read(connection, arrivals, runId, approach.number(), estimate);
             if (planned == null) continue;
-            var request = planned.request();
+            var reading = ArrivalSimulator.plannedReading(approach.number(), planned.request());
+            ArrivalSimulator.Request request;
+            try {
+                request = arrivals.resolve(connection, runId, estimate, reading, planned.request());
+            } catch (IllegalArgumentException invalidInput) {
+                continue;
+            }
             String plate = request.driver().plate();
             boolean eligible = (booked || !bookedPlates.contains(plate))
                     && SimulationRunner.rejectionReason(connection, runId, request) == null;
@@ -115,7 +131,6 @@ public final class GateForecast {
             var suggested = project(adjusted, allocator, request, estimate, bookedSpot, eligible, closed,accessibleAuthorized);
             var baseline = original == adjusted ? suggested
                     : project(original, allocator, request, estimate, bookedSpot, eligible, Set.of(),accessibleAuthorized);
-            Long atBay = suggested == null ? null : estimate + request.parkDelay() + suggested.trafficDelay();
             String bay = suggested == null ? null : suggested.spotId();
             String previousBay = baseline == null ? null : baseline.spotId();
             Bay previous = previousBay != null && !Objects.equals(previousBay, bay)
@@ -126,10 +141,17 @@ public final class GateForecast {
             String terminal = request.flight().terminalId();
             Status status = suggested == null ? Status.RECHECK : previous != null ? Status.REROUTED
                     : booked ? Status.BOOKED : Status.PREVIEW;
+            Long atBay = null;
+            if (suggested != null) {
+                double distance = airport.walkingDistanceMeters(suggested.spotId(), terminal).orElse(300);
+                double occupancy = currentOccupancy + adjusted.plates().size() / (double) states.size();
+                atBay = estimate + SimulationRunner.entryTravelSeconds(distance, occupancy, settings,
+                        seed, approach.number());
+            }
             var flight = request.flight();
             Walk walk = atBay == null ? null : estimateWalk(approach.number(), bay, terminal, atBay);
             journeys.add(new Journey(approach.number(), approach.at(), plate, request.driver().id(),
-                    gate(approach.number()), zone, bay,
+                    reading.gateId(), zone, bay,
                     terminal, new FlightDetails(flight.number(), flight.departure(), flight.scheduledAt(),
                             flight.airline(), flight.remoteAirport()), atBay, status, previous,
                     request.vehicleType(), request.size(), walk));
@@ -174,8 +196,10 @@ public final class GateForecast {
         try (var query = connection.prepareStatement("""
                 WITH active_journeys AS (
                     SELECT s.arrival_number, s.arrived_at, s.plate, s.user_id, s.vehicle_type, s.width_cm, s.length_cm,
-                           s.height_cm, s.state, s.spot_id, s.terminal_id, f.flight_number, f.direction,
-                           f.scheduled_at, f.airline_code, f.remote_airport_code,
+                           s.height_cm, s.state, s.spot_id, s.terminal_id, g.gate_id,
+                           IF(g.session_id IS NULL OR g.departure_flight IS NOT NULL OR g.arrival_flight IS NOT NULL,
+                               f.flight_number, NULL) AS flight_number, f.direction, f.scheduled_at,
+                           IF(g.destination_terminal IS NULL, f.airline_code, NULL) AS airline_code, f.remote_airport_code,
                            COALESCE(s.parked_at, (
                                SELECT MIN(e.executes_at) FROM parking_simulation.sim_event e
                                WHERE e.run_id = s.run_id AND e.reference_number = s.arrival_number
@@ -183,6 +207,7 @@ public final class GateForecast {
                            )) AS at_bay
                     FROM parking_simulation.sim_session s
                     JOIN parking_simulation.sim_flight f ON f.flight_id = s.flight_id
+                    LEFT JOIN parking_simulation.sim_entry_gate g ON g.session_id=s.session_id
                     WHERE s.run_id = ? AND s.state IN ('PENDING', 'PARKED')
                 )
                 SELECT * FROM active_journeys
@@ -203,7 +228,7 @@ public final class GateForecast {
                         continue;
                     }
                     active.add(new Journey(number, rows.getLong("arrived_at"), rows.getString("plate"),
-                            rows.getString("user_id"), gate(number),
+                            rows.getString("user_id"), Objects.toString(rows.getString("gate_id"), gate(number)),
                             spotZones.get(bay), bay, terminal,
                             new FlightDetails(rows.getString("flight_number"), rows.getString("direction").equals("DEPARTURE"),
                                     rows.getLong("scheduled_at"), rows.getString("airline_code"), rows.getString("remote_airport_code")),

@@ -6,11 +6,14 @@
  */
 package org.example.device;
 
-import org.example.simulation.ArrivalSimulator;
+import org.example.model.EntryRequest;
+import org.example.model.ParkingSpot.Dimensions;
 
 public interface EntryGate {
-    ArrivalSimulator.Request capture(ArrivalSimulator.Request request);
-    void open();
-    void close();
-    boolean isOpen();
+    record Reading(String gateId, EntryRequest request, Dimensions dimensions, boolean electric) { }
+
+    Reading capture(Reading planned);
+    void open(String gateId);
+    void close(String gateId);
+    boolean isOpen(String gateId);
 }

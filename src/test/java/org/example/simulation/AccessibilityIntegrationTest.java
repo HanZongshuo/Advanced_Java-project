@@ -25,6 +25,7 @@ import org.example.model.ParkingSpot.*;
 
 /** Isolated real MySQL, patrol commands, original allocation and original airport EXIT events. */
 public final class AccessibilityIntegrationTest {
+    private static final BigDecimal DEFAULT_ACCESSIBILITY_FINE = new BigDecimal("2000.00");
     private static MiaIntegrationFixture.Prepared prepared;
     private static AccessibilityService access;
     private static SecurityService security;
@@ -94,6 +95,13 @@ public final class AccessibilityIntegrationTest {
     private static Accessibility.Result review(Case k,Check check)throws Exception{k=get(k.id());return access.review(key(),run(),CENTER,k.id(),k.revision(),check.id(),"Control center reviewed the evidence and registry");}
     private static void advance(long seconds)throws Exception{try(var p=prepared.repository().openPlayback(prepared.airport())){p.advance(seconds);}}
     private static void leave(Fixture v)throws Exception{try(var c=connect()){SimulationRunner.enqueue(c,run(),now()+1,SimulationRunner.EventType.LEAVE_SPOT,v.arrival());}advance(1);}
+    private static void advanceToExit(Fixture vehicle) throws Exception {
+        long at = Long.parseLong(text("""
+                SELECT executes_at FROM parking_simulation.sim_event
+                WHERE run_id=? AND reference_number=? AND event_type='EXIT' AND NOT processed
+                """, run(), vehicle.arrival()));
+        advance(at - now());
+    }
     private static long penalties(Fixture v)throws Exception{return number("SELECT COUNT(*) FROM parking_simulation.accessibility_penalty WHERE session_id=?",v.id());}
     private static boolean authorized(Fixture v,long at)throws Exception{try(var c=connect()){return AccessibilityService.authorized(c,run(),v.user(),v.plate(),at);}}
     private static void permits()throws Exception{
@@ -133,11 +141,11 @@ public final class AccessibilityIntegrationTest {
     private static void fineAndExit()throws Exception{
         Fixture v=fixture();Case k=dispatch(v);Check check=inspect(k,"");check(check.finding()==Finding.UNAUTHORIZED,"no credential findings recorded");
         check(penalties(v)==0,"patrol does not impose a fine without center review");check(review(k,check).status().equals("FINE_CONFIRMED"),"fine confirmed");
-        leave(v);var quote=settlement.quote(v.id());check(quote.fines().compareTo(new BigDecimal("200.00"))==0&&quote.items().stream().anyMatch(f->f.type().equals("ACCESSIBILITY_UNAUTHORIZED")&&!f.waived()),"fine is in the digital quote");
-        advance(120);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("LEFT_SPOT"),"actual airport holds unpaid vehicle");
+        leave(v);var quote=settlement.quote(v.id());check(quote.fines().compareTo(DEFAULT_ACCESSIBILITY_FINE)==0&&quote.items().stream().anyMatch(f->f.type().equals("ACCESSIBILITY_UNAUTHORIZED")&&!f.waived()),"fine is in the digital quote");
+        advanceToExit(v);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("LEFT_SPOT"),"actual airport holds unpaid vehicle");
         check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,Settlement.Simulation.DECLINE).status()==Settlement.Status.DECLINED,"decline does not clear balance");
         check(settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.MOBILE_PAYMENT,Settlement.Simulation.APPROVE).status()==Settlement.Status.SUCCESS,"parking and fine paid");
-        advance(30);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("EXITED")&&number("SELECT COUNT(*) FROM parking_simulation.settlement_exit WHERE session_id=?",v.id())==1,"actual EXIT and unique passage committed");
+        advanceToExit(v);check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("EXITED")&&number("SELECT COUNT(*) FROM parking_simulation.settlement_exit WHERE session_id=?",v.id())==1,"actual EXIT and unique passage committed");
     }
     private static void pending()throws Exception{
         Fixture v=fixture();Case k=dispatch(v);inspect(k,"");leave(v);
@@ -197,7 +205,7 @@ public final class AccessibilityIntegrationTest {
         check(penalties(v)==1,"late permit and reopening preserve fine");
         k=dispatch(v);Check later=inspect(k,"AFTER-FINE");review(k,later);k=get(k.id());
         security.act(key(),run(),k.id(),k.revision(),CENTER,Action.CLOSE,null,null,"Follow-up eligibility accepted; earlier fine remains");leave(v);
-        check(settlement.quote(v.id()).fines().compareTo(new BigDecimal("200.00"))==0,"fine remains due after case closure");
+        check(settlement.quote(v.id()).fines().compareTo(DEFAULT_ACCESSIBILITY_FINE)==0,"fine remains due after case closure");
     }
     private static void unchanged()throws Exception{
         Fixture v=fixture();String before=sourceHash();Case k=dispatch(v);Check check=inspect(k,"");review(k,check);access.snapshot();
@@ -238,9 +246,9 @@ public final class AccessibilityIntegrationTest {
         access.revoke(key(),run(),CENTER,"ALLOCATE",0,"Credential revoked");check(!authorized(v,now()),"revocation affects later allocation checks");
     }
     private static void staff()throws Exception{
-        Fixture v=fixture(UserType.AIRPORT_EMPLOYEE);Case k=dispatch(v);Check check=inspect(k,"");review(k,check);leave(v);advance(120);
-        var quote=settlement.quote(v.id());check(quote.route()==org.example.billing.FeeQuote.SettlementRoute.MONTHLY_ACCOUNT&&quote.digitalDue().compareTo(new BigDecimal("200.00"))==0,"staff fine is digital and separate from monthly parking");
-        settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,Settlement.Simulation.APPROVE);advance(30);
+        Fixture v=fixture(UserType.AIRPORT_EMPLOYEE);Case k=dispatch(v);Check check=inspect(k,"");review(k,check);leave(v);advanceToExit(v);
+        var quote=settlement.quote(v.id());check(quote.route()==org.example.billing.FeeQuote.SettlementRoute.MONTHLY_ACCOUNT&&quote.digitalDue().compareTo(DEFAULT_ACCESSIBILITY_FINE)==0,"staff fine is digital and separate from monthly parking");
+        settlement.payDigital(key(),v.id(),quote.digitalDue(),Settlement.Method.BANK_CARD,Settlement.Simulation.APPROVE);advanceToExit(v);
         check(text("SELECT state FROM parking_simulation.sim_session WHERE session_id=?",v.id()).equals("EXITED"),"staff exits after fine payment and monthly accrual");
     }
     private static String sourceHash()throws Exception{

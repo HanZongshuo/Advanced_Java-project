@@ -74,7 +74,16 @@ public final class StatisticsService {
             }
             var sessions = new ArrayList<Session>();
             var intervals = new ArrayList<Interval>();
-            try (var q = c.prepareStatement("SELECT session_id,spot_id,terminal_id,arrived_at,parked_at,left_spot_at,exited_at,state FROM parking_simulation.sim_session WHERE run_id=?")) {
+            boolean violationsRecorded = hasTable(c, "sim_violation");
+            String observedBay = violationsRecorded ? "COALESCE(v.observed_spot_id,s.spot_id)" : "s.spot_id";
+            String violationsJoin = violationsRecorded ? """
+                        LEFT JOIN parking_simulation.sim_violation v ON v.run_id=s.run_id AND v.arrival_number=s.arrival_number
+                            AND v.violation_type='UNAUTHORIZED_PARKING' AND v.resolved_at IS NULL AND s.parked_at=v.detected_at
+                    """ : "";
+            try (var q = c.prepareStatement("""
+                        SELECT s.session_id,%s AS spot_id,s.terminal_id,s.arrived_at,s.parked_at,s.left_spot_at,s.exited_at,s.state
+                        FROM parking_simulation.sim_session s %s WHERE s.run_id=?
+                        """.formatted(observedBay, violationsJoin))) {
                 q.setLong(1, run.id());
                 try (var r = q.executeQuery()) {
                     while (r.next()) {
@@ -85,7 +94,7 @@ public final class StatisticsService {
                     }
                 }
             }
-            if (hasTable(c, "sim_violation")) {
+            if (violationsRecorded) {
                 try (var q = c.prepareStatement("""
                         SELECT v.observed_spot_id,v.detected_at,v.resolved_at,s.parked_at,s.left_spot_at
                         FROM parking_simulation.sim_violation v JOIN parking_simulation.sim_session s ON s.run_id=v.run_id AND s.arrival_number=v.arrival_number

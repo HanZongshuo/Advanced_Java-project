@@ -18,6 +18,11 @@ import java.util.stream.Collectors;
 import org.example.model.AirportConfiguration;
 import java.util.SplittableRandom;
 import org.example.model.ParkingSpot.Dimensions;
+import org.example.model.EntryRequest;
+import org.example.model.Vehicle;
+import org.example.device.EntryGate;
+import java.time.Duration;
+import java.util.Locale;
 import org.example.model.User.UserType;
 import org.example.model.Vehicle.VehicleType;
 
@@ -81,6 +86,81 @@ public final class ArrivalSimulator {
         long duration = settings.duration(random, driver.category() == UserType.PROFESSIONAL_TRANSPORT_OPERATOR);
         return restore(driver, flight, virtualAt, electric, charging, accessible, duration,
                 random.nextLong(settings.minArrival(), settings.maxArrival() + 1L), random.nextLong(45, 151));
+    }
+
+    static EntryGate.Reading plannedReading(long number, Request planned) {
+        var flight = planned.flight();
+        int mode = number < 0 ? 1 : Math.floorMod(number, 4);
+        boolean flightInput = mode == 1 || mode == 3;
+        var input = new EntryRequest(new Vehicle(planned.driver().plate(), planned.driver().vehicleType()),
+                flightInput && flight.departure() ? flight.number() : null,
+                flightInput && !flight.departure() ? flight.number() : null,
+                mode == 0 ? flight.terminalId() : null, mode == 2 ? flight.airline() : null,
+                planned.driver().subscriptionNumber(), Duration.ofSeconds(planned.expectedSeconds()),
+                planned.charging(), planned.accessible());
+        return new EntryGate.Reading(Math.floorMod(number, 2) == 0 ? "G2" : "G1", input,
+                planned.size(), planned.electric());
+    }
+
+    Request resolve(Connection connection, long runId, long at, EntryGate.Reading reading, Request planned)
+            throws SQLException {
+        EntryRequest input = reading.request();
+        Driver driver = byPlate.get(input.vehicle().licensePlate());
+        if (driver == null) throw new IllegalArgumentException("UNKNOWN_PLATE");
+        var flight = destination(connection, runId, at, input, planned.flight());
+        boolean valid = driver.identityActive() && driver.subscriptionActive()
+                && driver.validFrom() <= at && at < driver.validUntil()
+                && (input.subscriptionNumber() == null || input.subscriptionNumber().equals(driver.subscriptionNumber()));
+        long duration = input.expectedStay() == null ? 3600 : Math.max(1, input.expectedStay().getSeconds());
+        return new Request(driver, reading.dimensions(), flight, valid, reading.electric(), input.chargingRequired(),
+                input.accessibleSpotRequired(), duration, planned.nextArrivalDelay(), planned.parkDelay());
+    }
+
+    private FlightChoice destination(Connection connection, long runId, long at, EntryRequest input,
+            FlightChoice planned) throws SQLException {
+        if (present(input.departureFlightNumber())) {
+            return findDestination(connection, runId, at, input.departureFlightNumber(), "DEPARTURE");
+        }
+        if (present(input.arrivalFlightNumber())) {
+            return findDestination(connection, runId, at, input.arrivalFlightNumber(), "ARRIVAL");
+        }
+        if (present(input.terminalId())) {
+            String terminal = input.terminalId().strip().toUpperCase(Locale.ROOT);
+            if (!airport.terminals().containsKey(terminal)) throw new IllegalArgumentException("UNKNOWN_TERMINAL");
+            // Retain the plan's flight reference for older schemas. The recorded gate input has no flight.
+            return new FlightChoice(planned.id(), terminal, false, at, null, null, null);
+        }
+        return findDestination(connection, runId, at, input.airlineCode(), null);
+    }
+
+    private static FlightChoice findDestination(Connection connection, long runId, long at, String value,
+            String direction) throws SQLException {
+        String sql = direction == null ? """
+                SELECT * FROM parking_simulation.sim_flight
+                WHERE run_id=? AND airline_code=? AND scheduled_at>=?
+                ORDER BY scheduled_at,flight_id LIMIT 1
+                """ : """
+                SELECT * FROM parking_simulation.sim_flight
+                WHERE run_id=? AND flight_number=? AND direction=?
+                ORDER BY ABS(scheduled_at-?),scheduled_at,flight_id LIMIT 1
+                """;
+        try (var query = connection.prepareStatement(sql)) {
+            query.setLong(1, runId);
+            query.setString(2, value.strip().toUpperCase(Locale.ROOT));
+            if (direction != null) query.setString(3, direction);
+            query.setLong(direction == null ? 3 : 4, at);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) throw new IllegalArgumentException(direction == null ? "NO_AIRLINE_FLIGHT" : "UNKNOWN_FLIGHT");
+                return new FlightChoice(rows.getLong("flight_id"), rows.getString("terminal_id"),
+                        direction != null && direction.equals("DEPARTURE"), rows.getLong("scheduled_at"),
+                        direction == null ? null : rows.getString("flight_number"), rows.getString("airline_code"),
+                        direction == null ? null : rows.getString("remote_airport_code"));
+            }
+        }
+    }
+
+    private static boolean present(String value) {
+        return value != null && !value.isBlank();
     }
 
     Driver driver(String plate) throws SQLException {

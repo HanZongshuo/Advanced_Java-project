@@ -132,9 +132,10 @@ public final class SecurityService {
         record Resolved(long id,long at) { }
         var resolved=new ArrayList<Resolved>();
         try(var q=c.prepareStatement("""
-                SELECT k.case_id,v.resolved_at FROM parking_simulation.security_case k
+                SELECT k.case_id,COALESCE(v.resolved_at,CASE WHEN v.violation_type='UNAUTHORIZED_PARKING' THEN s.left_spot_at END) FROM parking_simulation.security_case k
                 JOIN parking_simulation.sim_violation v ON v.violation_id=k.source_violation_id AND v.run_id=k.run_id
-                WHERE k.run_id=? AND k.source_resolved_at IS NULL AND v.resolved_at IS NOT NULL AND v.resolved_at<=?
+                JOIN parking_simulation.sim_session s ON s.session_id=k.session_id
+                WHERE k.run_id=? AND k.source_resolved_at IS NULL AND COALESCE(v.resolved_at,CASE WHEN v.violation_type='UNAUTHORIZED_PARKING' THEN s.left_spot_at END)<=?
                 ORDER BY k.case_id
                 """)) {
             q.setLong(1,run);q.setLong(2,at);try(var r=q.executeQuery()){while(r.next())resolved.add(new Resolved(r.getLong(1),r.getLong(2)));}
@@ -199,6 +200,20 @@ public final class SecurityService {
                         """)) {
                     q.setLong(1,clock.run());q.setString(2,recipient);
                     try(var r=q.executeQuery()){while(r.next())rows.add(new Notice(r.getLong(1),r.getLong(2),r.getString(3),recipient,r.getString(5),r.getString(6),r.getString(7),r.getString(8),r.getString(9)));}
+                }
+            }
+            try(var q=c.prepareStatement("""
+                    SELECT zone_id,detected_at,recipient,occupied_or_committed,capacity
+                    FROM parking_simulation.sim_zone_notice WHERE run_id=? ORDER BY notice_id DESC LIMIT 16
+                    """)) {
+                q.setLong(1,clock.run());
+                try(var r=q.executeQuery()){
+                    while(r.next()){
+                        String zone=r.getString(1);
+                        String message=String.format(Locale.ROOT,"Zone %s reached %.1f%% load (%d of %d spaces parked or committed).",
+                                zone,100.0*r.getInt(4)/r.getInt(5),r.getInt(4),r.getInt(5));
+                        rows.add(new Notice(0,r.getLong(2),ZONE_OCCUPANCY_WARNING,r.getString(3),"SYSTEM",zone,"","",message));
+                    }
                 }
             }
             c.commit();return List.copyOf(rows);
@@ -279,7 +294,11 @@ public final class SecurityService {
         }
     }
     private static boolean sourceResolved(Connection c,long run,long violation,long at) throws SQLException {
-        try(var q=c.prepareStatement("SELECT resolved_at FROM parking_simulation.sim_violation WHERE run_id=? AND violation_id=?")){
+        try(var q=c.prepareStatement("""
+                SELECT COALESCE(v.resolved_at,CASE WHEN v.violation_type='UNAUTHORIZED_PARKING' THEN s.left_spot_at END)
+                FROM parking_simulation.sim_violation v JOIN parking_simulation.sim_session s USING (run_id,arrival_number)
+                WHERE v.run_id=? AND v.violation_id=?
+                """)){
             q.setLong(1,run);q.setLong(2,violation);try(var r=q.executeQuery()){if(!r.next())return false;Long resolved=r.getObject(1,Long.class);return resolved!=null&&resolved<=at;}
         }
     }

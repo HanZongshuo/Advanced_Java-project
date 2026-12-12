@@ -16,6 +16,8 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.BorderPane;
@@ -39,7 +41,7 @@ final class ScenarioPanel extends BorderPane {
     private final TextField exit = new TextField();
     private final TextField overstay = new TextField();
     private final Label message = new Label();
-    private final Button save = new Button("Save settings");
+    private final MenuButton more = new MenuButton("More");
     private final Button start = new Button("Start new run");
     private boolean loaded;
 
@@ -117,14 +119,17 @@ final class ScenarioPanel extends BorderPane {
         message.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(message, Priority.ALWAYS);
         min.setId("scenario-min-arrival");
+        var save = new MenuItem("Save settings");
         save.setId("scenario-save");
+        more.setId("scenario-more");
+        more.getItems().add(save);
         start.setId("scenario-start");
         start.getStyleClass().add("ops-primary");
         save.setOnAction(event -> submit(submit, false));
         start.setOnAction(event -> submit(submit, true));
-        save.setDisable(true);
+        more.setDisable(true);
         start.setDisable(true);
-        var actions = new HBox(9, save, start);
+        var actions = new HBox(9, more, start);
         var footer = new HBox(12, message, actions);
         footer.setAlignment(Pos.CENTER_RIGHT);
         footer.getStyleClass().add("scenario-actions");
@@ -155,7 +160,7 @@ final class ScenarioPanel extends BorderPane {
 
     void ready(String text) {
         message.setText(text);
-        save.setDisable(!loaded);
+        more.setDisable(!loaded);
         start.setDisable(!loaded);
     }
 
@@ -167,7 +172,7 @@ final class ScenarioPanel extends BorderPane {
                     number(row.get(1)), number(row.get(2)))).toList();
             var settings = new ScenarioSettings(number(min), number(max), number(capacity), weights, bands,
                     number(wrong), number(entry), number(exit), number(overstay));
-            save.setDisable(true);
+            more.setDisable(true);
             start.setDisable(true);
             message.setText(newRun ? "Preparing the new run…" : "Saving…");
             callback.accept(settings, newRun);

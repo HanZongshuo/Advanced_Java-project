@@ -196,12 +196,18 @@ final class GatePanel extends VBox {
                         : (journey.status() == Status.WALKING ? "Parked " : "ETA ") + time(journey.atBay()) + " UTC");
 
         var flight = journey.flight();
-        flightLabel.setText((flight.departure() ? "Departure " : "Arrivals pickup ") + flight.number());
-        String route = flight.departure() ? airportId + " → " + flight.remoteAirport()
-                : flight.remoteAirport() + " → " + airportId;
-        String information = flight.number() + "\nTerminal " + journey.terminal() + "\nAirline " + flight.airline()
-                + "\n" + route + "\n" + (flight.departure() ? "Scheduled departure " : "Scheduled arrival ")
-                + FLIGHT_TIME.format(Instant.ofEpochSecond(flight.scheduledAt()));
+        String information;
+        if (flight.number() == null) {
+            flightLabel.setText(flight.airline() == null ? "Terminal " + journey.terminal() : "Airline " + flight.airline());
+            information = "Destination " + journey.terminal();
+        } else {
+            flightLabel.setText((flight.departure() ? "Departure " : "Arrivals pickup ") + flight.number());
+            String route = flight.departure() ? airportId + " → " + flight.remoteAirport()
+                    : flight.remoteAirport() + " → " + airportId;
+            information = flight.number() + "\nTerminal " + journey.terminal() + "\nAirline " + flight.airline()
+                    + "\n" + route + "\n" + (flight.departure() ? "Scheduled departure " : "Scheduled arrival ")
+                    + FLIGHT_TIME.format(Instant.ofEpochSecond(flight.scheduledAt()));
+        }
         flightTooltip.setText(information);
         flightLabel.setAccessibleText(information);
         var estimate = journey.walk();

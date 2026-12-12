@@ -41,7 +41,7 @@ public final class BillingIntegrationTest {
         policy = TariffPolicy.loadDefault();
         if (args.length == 2 && args[0].startsWith("--crash-")) { crashWriter(args[0], Long.parseLong(args[1])); return; }
         initialize();
-        run("normal PARK -> LEAVE_SPOT -> EXIT keeps original timing and issues one invoice", BillingIntegrationTest::normalLifecycle);
+        run("normal PARK -> LEAVE_SPOT -> EXIT bills parking only and schedules dynamic travel", BillingIntegrationTest::normalLifecycle);
         run("duplicate/concurrent issuance returns one original invoice", BillingIntegrationTest::concurrentIssuance);
         run("invoice policy snapshot survives tariff changes and new connections", BillingIntegrationTest::policySnapshot);
         run("failed invoice insert rolls back spot, session and event acknowledgement", BillingIntegrationTest::rollback);
@@ -116,9 +116,14 @@ public final class BillingIntegrationTest {
             check(invoice.context().billableSeconds() == 7200 && invoice.quote().parkingAmount().toPlainString().equals("20.00"), "actual parking seconds and amount");
             check(spotStatus(connection, fixture.spotId()).equals("AVAILABLE"), "spot released before exit");
             var exit = nextEvent(connection, fixture.runId());
-            check(exit.at() == PARKED_AT + 7200 + 120, "existing exit travel time unchanged");
+            long travel = exit.at() - (PARKED_AT + 7200);
+            // The isolated lifecycle has no airport layout for travel distance and all bays are free.
+            double expectedTravel = TravelTimeCalculator.expectedSeconds(300, 0);
+            check(exit.type() == SimulationRunner.EventType.EXIT
+                    && travel >= Math.ceil(expectedTravel * 0.9) && travel <= Math.ceil(expectedTravel * 1.1),
+                    "normal exit travel uses the fallback distance, free bays and seeded variation");
             process(connection, exit);
-            check(sessionState(connection, fixture.sessionId()).equals("EXITED"), "original exit still completes");
+            check(sessionState(connection, fixture.sessionId()).equals("EXITED"), "scheduled exit completes");
             check(countInvoices(connection, fixture.sessionId()) == 1, "exactly one invoice");
         }
     }
@@ -236,18 +241,49 @@ public final class BillingIntegrationTest {
         MysqlAirportRepository repository = new MysqlAirportRepository(databaseUrl("billing_regression"), USER, PASSWORD);
         repository.initializeIfEmpty(BillingIntegrationTest::seedLayout);
         AirportConfiguration layout = repository.load();
+        var forecast = new GateForecast(layout);
+        try (var playback = repository.openPlayback(layout); var connection = repository.openConnection()) {
+            var preview = firstArrival(forecast, connection);
+            check(preview.atBay() != null, "first arrival has a predicted bay and ETA");
+            playback.step();
+            var driving = firstArrival(forecast, connection);
+            check(driving.status() == GateForecast.Status.DRIVING && Objects.equals(preview.bay(), driving.bay())
+                    && Objects.equals(preview.atBay(), driving.atBay()),
+                    "Gate ETA matches the scheduled parking event when the initial conditions hold");
+        }
         repository.runSimulation(layout, 1000);
         long count;
         try (Connection connection = connect()) {
             count = regressionInvoiceCount(connection);
             check(count > 0, "existing simulator produced invoices");
             check(missingRegressionInvoices(connection) == 0, "every committed departure has an invoice");
+            check(scalar(connection, """
+                    SELECT COUNT(DISTINCT CASE
+                        WHEN g.departure_flight IS NOT NULL THEN 'DEPARTURE'
+                        WHEN g.arrival_flight IS NOT NULL THEN 'ARRIVAL'
+                        WHEN g.destination_terminal IS NOT NULL THEN 'TERMINAL'
+                        WHEN g.airline_code IS NOT NULL THEN 'AIRLINE' END)
+                    FROM parking_simulation.sim_entry_gate g JOIN parking_simulation.sim_session s USING (session_id)
+                    JOIN parking_simulation.sim_run r USING (run_id)
+                    WHERE r.layout_database='billing_regression' AND g.crossed_at=s.arrived_at
+                    """) == 4, "all four input types admit vehicles and record the actual gate crossing");
+            check(scalar(connection, """
+                    SELECT COUNT(*) FROM parking_simulation.sim_entry_gate g
+                    JOIN parking_simulation.sim_session s USING (session_id) JOIN parking_simulation.sim_run r USING (run_id)
+                    WHERE r.layout_database='billing_regression' AND g.crossed_at IS NOT NULL
+                        AND g.destination_terminal IS NOT NULL AND g.destination_terminal<>s.terminal_id
+                    """) == 0, "terminal-only capture resolves directly to the supplied terminal");
         }
         repository.runSimulation(repository.load(), 200);
         try (Connection connection = connect()) {
             check(regressionInvoiceCount(connection) >= count, "continuation retains issued invoices");
             check(missingRegressionInvoices(connection) == 0, "resumed simulator has no unbilled departures");
         }
+    }
+
+    private static GateForecast.Journey firstArrival(GateForecast forecast, Connection connection) throws SQLException {
+        return forecast.read(connection, 5).journeys().stream()
+                .filter(journey -> journey.number() == 1).findFirst().orElseThrow();
     }
 
     private static long regressionInvoiceCount(Connection connection) throws SQLException {

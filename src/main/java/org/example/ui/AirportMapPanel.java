@@ -17,6 +17,7 @@ import javafx.scene.canvas.Canvas;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -27,6 +28,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.Polygon;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 import org.example.model.AirportConfiguration;
 import org.example.persistence.SimulationView;
 
@@ -42,7 +44,7 @@ final class AirportMapPanel extends VBox {
     private SimulationView view;
 
     AirportMapPanel(AirportConfiguration airport, Consumer<String> chooseZone) {
-        super(14);
+        super(9);
         this.airport = airport;
         getStyleClass().add("airport-map");
         var terminalGrid = grid(Math.min(6, airport.terminals().size()));
@@ -62,7 +64,7 @@ final class AirportMapPanel extends VBox {
             silhouette.setAlignment(Pos.CENTER);
             var connection = new Line(0, 0, 0, 11);
             connection.getStyleClass().add("map-connection");
-            VBox terminalCard = new VBox(5, silhouette, name, connection);
+            VBox terminalCard = new VBox(3, silhouette, name, connection);
             terminalCard.setAlignment(Pos.CENTER);
             int columns = terminalGrid.getColumnConstraints().size();
             terminalGrid.add(terminalCard, index % columns, index / columns);
@@ -77,32 +79,29 @@ final class AirportMapPanel extends VBox {
         var zoneGrid = grid(Math.min(5, airport.zones().size()));
         int columns = zoneGrid.getColumnConstraints().size();
         zoneGrid.setHgap(9);
-        zoneGrid.setVgap(34);
-        zoneGrid.setPadding(new Insets(32, 37, 37, 37));
+        zoneGrid.setVgap(27);
+        zoneGrid.setPadding(new Insets(25, 31, 29, 31));
         int position = 0;
         for (var zone : airport.zones().values()) {
             var id = new Label("Zone " + zone.zoneId());
             id.getStyleClass().add("zone-id");
-            var percent = new Label("—");
-            percent.getStyleClass().add("zone-percent");
-            var details = new Label();
-            details.getStyleClass().add("caption");
             var message = new Label();
             message.getStyleClass().add("zone-message");
             var bar = new ProgressBar(0);
             bar.setMaxWidth(Double.MAX_VALUE);
-            var heading = new HBox(4, id, flexibleSpace(), percent);
-            heading.setAlignment(Pos.CENTER_LEFT);
-            var content = new VBox(5, heading, bar, details, message);
+            var content = new VBox(5, id, bar, message);
             var button = new Button();
             button.getStyleClass().add("zone-tile");
             button.setGraphic(content);
             button.setMaxWidth(Double.MAX_VALUE);
             button.setMinWidth(0);
             button.setAccessibleText("Zone " + zone.zoneId());
+            var details = new Tooltip();
+            details.setShowDelay(Duration.millis(250));
+            button.setTooltip(details);
             button.setOnAction(event -> chooseZone.accept(zone.zoneId()));
             zoneGrid.add(button, position % columns, position / columns);
-            tiles.put(zone.zoneId(), new ZoneTile(button, percent, details, message, bar));
+            tiles.put(zone.zoneId(), new ZoneTile(button, message, bar));
             position++;
         }
         road.setManaged(false);
@@ -134,12 +133,14 @@ final class AirportMapPanel extends VBox {
                 selected != null && selected.terminalIds().contains(id)));
         counts.forEach((id, count) -> {
             ZoneTile tile = tiles.get(id);
-            tile.percent().setText(count.percent() + "%");
             tile.bar().setProgress(count.ratio());
-            tile.details().setText(String.format("%,d / %,d parked", count.parked(), count.capacity()));
+            String details = String.format("%,d / %,d parked%n%,d arriving · %,d booked · %,d unavailable",
+                    count.parked(), count.capacity(), count.reserved(), count.booked(), count.unavailable());
+            tile.button().getTooltip().setText(details);
+            tile.button().setAccessibleHelp(details);
             boolean restricted = count.atLeast(airport.settings().allocationStopPercent());
             boolean warning = !restricted && count.atLeast(airport.settings().occupancyWarningPercent());
-            tile.message().setText(restricted ? "Restricted" : warning ? "Warning" : "Open");
+            tile.message().setText(count.percent() + "% · " + (restricted ? "Restricted" : warning ? "Warning" : "Open"));
             tile.button().pseudoClassStateChanged(SELECTED, id.equals(selectedZone));
             tile.button().pseudoClassStateChanged(WARNING, warning);
             tile.button().pseudoClassStateChanged(RESTRICTED, restricted);
@@ -219,6 +220,6 @@ final class AirportMapPanel extends VBox {
         return grid;
     }
 
-    private record ZoneTile(Button button, Label percent, Label details, Label message, ProgressBar bar) {
+    private record ZoneTile(Button button, Label message, ProgressBar bar) {
     }
 }

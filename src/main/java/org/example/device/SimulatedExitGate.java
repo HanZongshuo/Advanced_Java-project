@@ -10,10 +10,10 @@ public final class SimulatedExitGate implements ExitGate {
 
     private boolean open;
 
-    public String capturePlate(String plate) {return plate;}
-    public void open() {open = true;}
+    public Reading capture(Reading expected) { return expected; }
+    public void open(String gateId) {open = true;}
 
-    public void close() {open = false;}
+    public void close(String gateId) {open = false;}
 
-    public boolean isOpen() {return open;}
+    public boolean isOpen(String gateId) {return open;}
 }

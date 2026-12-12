@@ -36,6 +36,7 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
     private final TextArea report=new TextArea(),note=new TextArea(),history=new TextArea();
     private final Label summary=new Label(),selection=new Label("Select a case"),facts=new Label(),feedback=new Label(),pager=new Label();
     private final TableView<Case> table=new TableView<>();
+    private final ListView<String> zoneNotices = new ListView<>();
     private final TabPane tabs=new TabPane();
     private final Button refresh=new Button("Refresh"),reset=new Button("Reset filters"),create=new Button("Submit patrol report"),
             assign=new Button("Assign / reassign"),start=new Button("Start handling"),send=new Button("Submit field feedback"),
@@ -110,7 +111,9 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
         reportBox.setPadding(new Insets(16));reportBox.setMaxWidth(850);
         var reportScroll=OperationsView.section("New patrol report", OperationsView.scroll(reportBox));
         tabs.getStyleClass().add("ops-tabs");
-        tabs.getTabs().setAll(new Tab("Cases",cases),new Tab("New report",reportScroll),new Tab("Accessibility",accessibility));tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
+        zoneNotices.setPlaceholder(new Label("No zone occupancy warnings for this role."));
+        tabs.getTabs().setAll(new Tab("Cases",cases),new Tab("New report",reportScroll),new Tab("Accessibility",accessibility),
+                new Tab("Zone alerts",zoneNotices));tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);setCenter(tabs);
         tabs.getSelectionModel().selectedIndexProperty().addListener((o,old,index)->{if(index.intValue()==2)accessibility.refresh();});
         refresh.setOnAction(e->refresh());search.setOnAction(e->{page=0;refresh();});state.setOnAction(e->{page=0;refresh();});mine.setOnAction(e->{page=0;refresh();});
         identity.setOnAction(e->{mine.setSelected(identity.getValue().role()==Role.MOBILE_SECURITY);page=0;buttons();refresh();accessibility.refresh();});
@@ -131,8 +134,13 @@ public final class SecurityPanel extends BorderPane implements AutoCloseable {
         try{f=new Filter(search.getText(),state.getValue(),mine.isSelected(),page,SIZE);}catch(IllegalArgumentException error){feedback.setText("Invalid security filter: "+error.getMessage());return;}
         Case selected=selected();controls(true);
         worker.execute(()->{
-            try{Page result=service.page(actor,f);Platform.runLater(()->{
+            try{Page result=service.page(actor,f);
+                var alerts=service.notices().stream()
+                        .filter(n->n.recipient().equals(actor.role().name())&&n.type().equals(ZONE_OCCUPANCY_WARNING))
+                        .map(n->time(n.at())+" · "+n.message()).toList();
+                Platform.runLater(()->{
                 if(closed)return;run=result.run();total=result.total();table.getItems().setAll(result.cases());
+                zoneNotices.getItems().setAll(alerts);
                 summary.setText("Run #"+run+" · "+time(result.at())+" · Matching: "+total+" · Open: "+result.open()+" · Awaiting review: "+result.review()+" · Closed: "+result.closed());
                 pager.setText("Page "+(page+1)+" / "+Math.max(1,(total+SIZE-1)/SIZE)+" · "+SIZE+" per page");controls(false);
                 if(refreshPending){refresh();return;}

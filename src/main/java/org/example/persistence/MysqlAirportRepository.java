@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.Objects;
+import java.util.function.Supplier;
 import org.example.billing.BillingRepository;
 import org.example.billing.BillingView;
 import org.example.model.AirportConfiguration;
@@ -44,11 +46,17 @@ public final class MysqlAirportRepository {
     private final String url;
     private final String user;
     private final String password;
+    private final Supplier<SimulationRunner> runners;
 
     public MysqlAirportRepository(String url, String user, String password) {
+        this(url, user, password, MysqlAirportRepository::simulatedRunner);
+    }
+
+    public MysqlAirportRepository(String url, String user, String password, Supplier<SimulationRunner> runners) {
         this.url = url;
         this.user = user;
         this.password = password;
+        this.runners = Objects.requireNonNull(runners);
     }
 
     public static MysqlAirportRepository fromEnvironment() {
@@ -76,8 +84,13 @@ public final class MysqlAirportRepository {
 
     public void runSimulation(AirportConfiguration airport, int maxEvents) throws IOException, SQLException {
         try (Connection connection = openConnection()) {
-            new SimulationRunner().run(connection, airport, maxEvents);
+            runners.get().run(connection, airport, maxEvents);
         }
+    }
+
+    private static SimulationRunner simulatedRunner() {
+        return new SimulationRunner(new org.example.device.SimulatedEntryGate(),
+                new org.example.device.SimulatedParkingSpotDevice(), new org.example.device.SimulatedExitGate());
     }
 
     public SimulationRunner.Playback openPlayback(AirportConfiguration airport) throws IOException, SQLException {
@@ -88,7 +101,7 @@ public final class MysqlAirportRepository {
             throws IOException, SQLException {
         Connection connection = openConnection();
         try {
-            return new SimulationRunner().open(connection, airport, newRun);
+            return runners.get().open(connection, airport, newRun);
         } catch (IOException | SQLException | RuntimeException error) {
             try {
                 connection.close();

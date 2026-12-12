@@ -7,11 +7,13 @@
 package org.example.device;
 
 public interface ExitGate {
-    String capturePlate(String plate);
+    record Reading(String gateId, String plate) { }
 
-    void open();
+    Reading capture(Reading expected);
 
-    void close();
+    void open(String gateId);
 
-    boolean isOpen();
+    void close(String gateId);
+
+    boolean isOpen(String gateId);
 }

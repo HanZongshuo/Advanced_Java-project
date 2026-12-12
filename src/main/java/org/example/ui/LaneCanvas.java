@@ -79,6 +79,10 @@ final class LaneCanvas extends Canvas {
         });
     }
 
+    BoundingBox spotBounds(String id) {
+        return positions.get(id);
+    }
+
     void viewportWidth(double width) {
         double nextWidth = Math.max(MIN_WIDTH, Math.floor(width - 1));
         if (getWidth() != nextWidth) {

@@ -132,10 +132,13 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
                 """ : "s.spot_id";
         try (var query = connection.prepareStatement("""
                 SELECT %s AS spot_id, s.plate, s.user_category, s.vehicle_type, s.terminal_id,
-                       f.flight_number, f.direction, f.scheduled_at, s.subscription_number, s.subscription_valid,
+                       IF(g.session_id IS NULL OR g.departure_flight IS NOT NULL OR g.arrival_flight IS NOT NULL,
+                           f.flight_number, NULL) AS flight_number, f.direction, f.scheduled_at,
+                       s.subscription_number, s.subscription_valid,
                        s.parked_at, e.executes_at, s.charging_required, s.accessible_required, s.electric, s.user_id
                 FROM parking_simulation.sim_session s
                 JOIN parking_simulation.sim_flight f ON f.flight_id = s.flight_id
+                LEFT JOIN parking_simulation.sim_entry_gate g ON g.session_id=s.session_id
                 LEFT JOIN parking_simulation.sim_event e ON e.run_id = s.run_id
                     AND e.event_type = 'PARK' AND e.reference_number = s.arrival_number
                 WHERE s.run_id = ? AND s.spot_id IS NOT NULL AND s.arrived_at <= ?
@@ -317,13 +320,16 @@ public record SimulationView(Long startAt, Long liveAt, Long shownAt, boolean pe
         }
         var activeSpots = new HashMap<String, Violation>();
         try (var query = connection.prepareStatement("""
-                SELECT * FROM parking_simulation.sim_violation
-                WHERE run_id = ? AND detected_at <= ? AND (resolved_at IS NULL OR resolved_at > ?)
-                    AND violation_type IN ('UNAUTHORIZED_PARKING', 'PARKING_OVERTIME')
+                SELECT v.* FROM parking_simulation.sim_violation v
+                JOIN parking_simulation.sim_session s USING (run_id, arrival_number)
+                WHERE v.run_id = ? AND v.detected_at <= ? AND (v.resolved_at IS NULL OR v.resolved_at > ?)
+                    AND v.violation_type IN ('UNAUTHORIZED_PARKING', 'PARKING_OVERTIME')
+                    AND (s.left_spot_at IS NULL OR s.left_spot_at > ?)
                 """)) {
             query.setLong(1, runId);
             query.setLong(2, time);
             query.setLong(3, time);
+            query.setLong(4, time);
             try (var rows = query.executeQuery()) {
                 while (rows.next()) {
                     Violation violation = readViolation(rows);
